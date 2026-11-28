@@ -201,6 +201,17 @@ func (s *Server) coreLoop(ctx context.Context) {
 	}
 }
 
+// entities are Home's items with an address (pocket://home/<kind>/<id>,
+// docs/refs.md in pocket-homelab-core): a note or task that links one shows
+// under "Linked from" on its page.
+var entities = []core.Entity{
+	{Kind: "home", Name: "Home", Path: "/homes/{id}"},
+	{Kind: "thing", Name: "Appliance", Path: "/things/{id}"},
+	{Kind: "plant", Name: "Plant", Path: "/plants/{id}"},
+	{Kind: "job", Name: "Upkeep", Path: "/upkeep/{id}"},
+	{Kind: "meter", Name: "Meter", Path: "/meters/{id}"},
+}
+
 // eventTopics are what Home publishes on the Core bus.
 var eventTopics = []string{"home.job_done", "home.job_due", "home.record_added", "home.reading_added", "home.thing_saved", "home.warranty_ending",
 	"home.plant_saved", "home.plant_cared", "home.plant_care_due"}
@@ -217,6 +228,7 @@ func (s *Server) registerWithCore(ctx context.Context) error {
 		Uses:         append(linkUses(), core.InferenceUse()),
 		Category:     "Home",
 		Capabilities: capabilities,
+		Entities:     entities,
 	}
 	if s.cfg.BaseURL != "" {
 		m.OIDC = &core.OIDCRequest{RedirectURIs: []string{s.oidcCallbackURL()}}

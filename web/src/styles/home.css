@@ -328,3 +328,7 @@ a.list-row:hover, .list-row:has(> a.row-main:hover) { background: var(--hover); 
 .care-chip.st-overdue { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 35%, var(--border)); }
 .care-chip.st-due { color: color-mix(in srgb, var(--warning) 85%, var(--text)); border-color: color-mix(in srgb, var(--warning) 35%, var(--border)); }
 .care-chip-done { display: inline-flex; align-items: center; gap: 3px; margin-left: 4px; padding: 1px 7px; border-radius: 99px; background: var(--surface-2); color: var(--text-2); }
+
+/* "Shared with Us two" / "From Ana": one quiet line */
+.share-line { display: inline-flex; align-items: center; gap: 5px; margin: 2px 0 0; }
+.home-card .share-line { margin-top: 2px; }

@@ -49,7 +49,7 @@
 - **Pros**: the plumber, the electrician, the chimney sweep, with their work and what it cost; pick them from Pocket Contacts.
 - **More than one home**: a house, a flat, a weekend cottage — each with its own currency, notes (where the water and gas shut-offs are) and papers.
 - **One message a day** when something becomes due, plants need water, a warranty ends or a meter needs reading (Apprise, ntfy or a JSON webhook).
-- **Everyone their own**: each person has their own homes, settings and connections; admins see no one else's.
+- **Everyone their own, or shared**: each person has their own homes, settings and connections; admins see no one else's. With Pocket Core, the owner can share a home with a partner, a space or everyone at home (Edit → *Shared with*): everything in it follows, and the people it is shared with see it, mark upkeep and plant care done, log work and read the meters (the log says who did it). Changing or deleting the home and what is in it, and who it is shared with, stays with the owner.
 - **Export and import** as JSON (idempotent), the log as CSV, a whole-database backup for admins.
 
 ## Run it

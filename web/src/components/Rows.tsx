@@ -1,5 +1,6 @@
 // The rows every list shares: upkeep (with its Done button), log entries, things.
 import { useState } from 'react'
+import { byWhom, useMe } from './Shared'
 import { Link } from 'react-router-dom'
 import { CATEGORY_ICON, RECORD_KIND_ICON, RECORD_KIND_NAME, dueText, money, repeatText } from '../lib/home'
 import { CARE_OF, careName } from '../lib/plants'
@@ -53,7 +54,8 @@ function PlantCareRow({ job, showHome }: { job: Job; showHome?: boolean }) {
 }
 
 export function RecordRow({ r, showThing = true, showHome }: { r: HomeRecord; showThing?: boolean; showHome?: boolean }) {
-  const sub = [fmtDate(r.date), RECORD_KIND_NAME[r.kind] || r.kind, showThing && (r.thing_name || (r.plant_name && !r.title.includes(r.plant_name) ? r.plant_name : '')), showHome && r.home_name, r.pro_name].filter(Boolean).join(' · ')
+  const me = useMe()
+  const sub = [fmtDate(r.date), RECORD_KIND_NAME[r.kind] || r.kind, showThing && (r.thing_name || (r.plant_name && !r.title.includes(r.plant_name) ? r.plant_name : '')), showHome && r.home_name, r.pro_name, byWhom(r, me)].filter(Boolean).join(' · ')
   return (
     <Link to={`/log/${r.id}`} className="list-row">
       <span className={`list-ico rk-${r.kind}`}><Icon name={RECORD_KIND_ICON[r.kind] || 'note'} size={16} /></span>

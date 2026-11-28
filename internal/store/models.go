@@ -38,6 +38,13 @@ type Home struct {
 	Sort      int      `json:"sort"`
 	CreatedAt string   `json:"created_at"`
 	UpdatedAt string   `json:"updated_at"`
+	// Share is who else sees it: "" only the owner, "household", "space:<n>".
+	Share string `json:"share"`
+
+	// Mine is false for a home someone shared with the person; OwnerName
+	// then says whose it is ("From Ana").
+	Mine      bool   `json:"mine"`
+	OwnerName string `json:"owner_name,omitempty"`
 
 	Things  int `json:"things"`
 	Open    int `json:"open_jobs"`
@@ -161,6 +168,9 @@ type Record struct {
 	ExternalID  string `json:"external_id"`
 	CreatedAt   string `json:"created_at"`
 	UpdatedAt   string `json:"updated_at"`
+	// DoneBy is who wrote it (the owner or someone the home is shared with).
+	DoneBy     *int64 `json:"done_by"`
+	DoneByName string `json:"done_by_name"`
 
 	HomeName  string `json:"home_name"`
 	ThingName string `json:"thing_name"`

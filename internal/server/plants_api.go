@@ -248,7 +248,7 @@ func (s *Server) handleGetPlant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	recs, total, _ := s.store.ListRecords(ctx, uid, store.RecordFilter{PlantID: p.ID, Limit: 100})
-	atts, _ := s.store.ListAttachments(ctx, uid, "plant", p.ID)
+	atts, _ := s.store.ListAttachments(ctx, p.UserID, "plant", p.ID)
 	writeJSON(w, http.StatusOK, map[string]any{"plant": p, "records": recs, "records_total": total, "attachments": s.attachmentViews(ctx, uid, atts),
 		"suggestions": careFor(p.Kind, p.Light)})
 }
@@ -441,10 +441,13 @@ func (s *Server) handlePlantDone(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		out["plant"], _ = s.store.GetPlant(ctx, uid, p.ID)
-		s.syncCalendarSoon(uid)
+		s.syncCalendarSoon(p.UserID)
 		writeJSON(w, http.StatusOK, out)
 		return
 	}
+	// someone the home is shared with logs it in the owner's log
+	actor := uid
+	uid = p.UserID
 	// not on the schedule: only the log
 	date := firstNonEmpty(in.Date, store.Today())
 	if !validDate(date) || date > store.AddDays(store.Today(), 1) {
@@ -460,20 +463,20 @@ func (s *Server) handlePlantDone(w http.ResponseWriter, r *http.Request) {
 		cur = h.Currency
 	}
 	rec := store.Record{HomeID: p.HomeID, PlantID: &p.ID, Date: date, Kind: "plant", Title: firstNonEmpty(strings.TrimSpace(in.Title), careDoneTitle(in.Care, p.Name)),
-		Notes: strings.TrimSpace(in.Notes), Cost: in.Cost, Currency: cur, Source: firstNonEmpty(linkApp(ctx), "web"), ExternalID: strings.TrimSpace(in.ExternalID)}
+		Notes: strings.TrimSpace(in.Notes), Cost: in.Cost, Currency: cur, Source: firstNonEmpty(linkApp(ctx), "web"), ExternalID: strings.TrimSpace(in.ExternalID), DoneBy: &actor}
 	if err := s.store.CreateRecord(ctx, uid, &rec); err != nil {
 		s.fail(w, err, "log care")
 		return
 	}
 	nr, _ := s.store.GetRecord(ctx, uid, rec.ID)
 	out := map[string]any{"job": nil, "record": nr}
-	if nr.Cost > 0 && s.wantsMoney(ctx, uid, in.Money) {
+	if nr.Cost > 0 && actor == uid && s.wantsMoney(ctx, uid, in.Money) {
 		out["money"] = s.bookRecord(ctx, uid, nr, in.AccountID, in.CategoryID)
 	}
 	s.publish(ctx, uid, "home.record_added", "record:"+itoa(rec.ID), recordPayload(nr))
 	s.publish(ctx, uid, "home.plant_cared", "plant:"+itoa(p.ID), map[string]any{"plant_id": p.ID, "plant": p.Name, "care": in.Care, "home": p.HomeName,
 		"date": date, "record_id": rec.ID})
-	out["plant"], _ = s.store.GetPlant(ctx, uid, p.ID)
+	out["plant"], _ = s.store.GetPlant(ctx, actor, p.ID)
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -537,6 +540,7 @@ func (s *Server) handlePlantsDone(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	done := []map[string]any{}
+	owners := map[int64]bool{}
 	for i := range todo {
 		out, code, msg := s.markDone(ctx, uid, &todo[i], doneInput{Date: in.Date})
 		if msg != "" {
@@ -550,10 +554,11 @@ func (s *Server) handlePlantsDone(w http.ResponseWriter, r *http.Request) {
 		if nj, ok := out["job"].(*store.Job); ok && nj != nil {
 			next = nj.DueOn
 		}
+		owners[todo[i].UserID] = true
 		done = append(done, map[string]any{"plant_id": *todo[i].PlantID, "plant": todo[i].PlantName, "job_id": todo[i].ID, "next_due": next})
 	}
-	if len(done) > 0 {
-		s.syncCalendarSoon(uid)
+	for o := range owners {
+		s.syncCalendarSoon(o)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"care": in.Care, "count": len(done), "done": done})
 }

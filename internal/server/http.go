@@ -50,80 +50,11 @@ func (s *Server) Router() http.Handler {
 			r.Get("/auth/me", s.handleMe)
 			r.Put("/auth/me", s.handleUpdateMe)
 
-			// overview
-			r.Get("/overview", s.handleOverview)
-			r.Get("/due", s.handleDue)
-			r.Get("/day/{date}", s.handleDay)
-			r.Get("/search", s.handleSearch)
-			r.Get("/spending", s.handleSpending)
+			// Pocket Core spaces (the share picker) and "Linked from"
+			r.Get("/pocket/spaces", s.core.SpacesHandler(userEmail))
+			r.Get("/pocket/backlinks", s.core.BacklinksHandler("home", userEmail))
 
-			// what Pocket Search, Day and Hub ask (capabilities.go)
-			r.Get("/pocket/search", core.SearchHandler(s.pocketSearch))
-			r.Get("/pocket/day/{date}", core.DayHandler(s.pocketDay))
-			r.Get("/pocket/widget", core.WidgetHandler(s.pocketWidget))
-			r.Post("/pocket/capture", capabilities.Capture.CaptureHandler(s.pocketCapture))
-
-			// homes
-			r.Get("/homes", s.handleListHomes)
-			r.Post("/homes", s.handleCreateHome)
-			r.Get("/homes/{id}", s.handleGetHome)
-			r.Get("/homes/{id}/plans", s.handleHomePlans)
-			r.Put("/homes/{id}", s.handleUpdateHome)
-			r.Delete("/homes/{id}", s.handleDeleteHome)
-
-			// things: appliances and parts of the house
-			r.Get("/things", s.handleListThings)
-			r.Post("/things", s.handleCreateThing)
-			r.Get("/things/{id}", s.handleGetThing)
-			r.Put("/things/{id}", s.handleUpdateThing)
-			r.Delete("/things/{id}", s.handleDeleteThing)
-			r.Post("/things/{id}/suggest", s.handleSuggest)
-			r.Get("/rooms", s.handleRooms)
-
-			// plants
-			r.Get("/plants", s.handleListPlants)
-			r.Post("/plants", s.handleCreatePlant)
-			r.Get("/plants/templates", s.handlePlantTemplates)
-			r.Post("/plants/done", s.handlePlantsDone)
-			r.Get("/plants/{id}", s.handleGetPlant)
-			r.Put("/plants/{id}", s.handleUpdatePlant)
-			r.Delete("/plants/{id}", s.handleDeletePlant)
-			r.Post("/plants/{id}/done", s.handlePlantDone)
-			r.Get("/templates", s.handleTemplates)
-
-			// upkeep
-			r.Get("/jobs", s.handleListJobs)
-			r.Post("/jobs", s.handleCreateJob)
-			r.Post("/jobs/bulk", s.handleCreateJobs)
-			r.Get("/jobs/{id}", s.handleGetJob)
-			r.Put("/jobs/{id}", s.handleUpdateJob)
-			r.Delete("/jobs/{id}", s.handleDeleteJob)
-			r.Post("/jobs/{id}/done", s.handleJobDone)
-			r.Post("/jobs/{id}/skip", s.handleJobSkip)
-			r.Post("/jobs/{id}/snooze", s.handleJobSnooze)
-			r.Post("/jobs/{id}/task", s.handleJobTask)
-
-			// the log
-			r.Get("/records", s.handleListRecords)
-			r.Post("/records", s.handleCreateRecord)
-			r.Get("/records/{id}", s.handleGetRecord)
-			r.Put("/records/{id}", s.handleUpdateRecord)
-			r.Delete("/records/{id}", s.handleDeleteRecord)
-			r.Post("/records/{id}/money", s.handleRecordMoney)
-
-			// meters
-			r.Get("/meters", s.handleListMeters)
-			r.Post("/meters", s.handleCreateMeter)
-			r.Get("/meters/{id}", s.handleGetMeter)
-			r.Put("/meters/{id}", s.handleUpdateMeter)
-			r.Delete("/meters/{id}", s.handleDeleteMeter)
-			r.Get("/meters/{id}/readings", s.handleListReadings)
-			r.Post("/meters/{id}/readings", s.handleCreateReading)
-			r.Get("/meters/{id}/usage", s.handleUsage)
-			r.Put("/readings/{id}", s.handleUpdateReading)
-			r.Delete("/readings/{id}", s.handleDeleteReading)
-
-			// pros
+			// pros are the person's own
 			r.Get("/pros", s.handleListPros)
 			r.Post("/pros", s.handleCreatePro)
 			r.Post("/pros/from-contact", s.handleProFromContact)
@@ -131,9 +62,89 @@ func (s *Server) Router() http.Handler {
 			r.Put("/pros/{id}", s.handleUpdatePro)
 			r.Delete("/pros/{id}", s.handleDeletePro)
 
-			// papers and links kept with things
-			r.Post("/attachments", s.handleCreateAttachment)
-			r.Delete("/attachments/{id}", s.handleDeleteAttachment)
+			// homes and what is in them: also the homes shared with the
+			// person (share.go); ownOnly routes change things and stay with
+			// the owner
+			r.Group(func(r chi.Router) {
+				r.Use(s.withShared)
+
+				// overview
+				r.Get("/overview", s.handleOverview)
+				r.Get("/due", s.handleDue)
+				r.Get("/day/{date}", s.handleDay)
+				r.Get("/search", s.handleSearch)
+				r.Get("/spending", s.handleSpending)
+
+				// what Pocket Search, Day and Hub ask (capabilities.go)
+				r.Get("/pocket/search", core.SearchHandler(s.pocketSearch))
+				r.Get("/pocket/day/{date}", core.DayHandler(s.pocketDay))
+				r.Get("/pocket/widget", core.WidgetHandler(s.pocketWidget))
+				r.Post("/pocket/capture", ownOnly(capabilities.Capture.CaptureHandler(s.pocketCapture)))
+
+				// homes
+				r.Get("/homes", s.handleListHomes)
+				r.Post("/homes", ownOnly(s.handleCreateHome))
+				r.Get("/homes/{id}", s.handleGetHome)
+				r.Get("/homes/{id}/plans", s.handleHomePlans)
+				r.Put("/homes/{id}", s.handleUpdateHome)
+				r.Delete("/homes/{id}", s.handleDeleteHome)
+
+				// things: appliances and parts of the house
+				r.Get("/things", s.handleListThings)
+				r.Post("/things", ownOnly(s.handleCreateThing))
+				r.Get("/things/{id}", s.handleGetThing)
+				r.Put("/things/{id}", ownOnly(s.handleUpdateThing))
+				r.Delete("/things/{id}", ownOnly(s.handleDeleteThing))
+				r.Post("/things/{id}/suggest", ownOnly(s.handleSuggest))
+				r.Get("/rooms", ownOnly(s.handleRooms))
+
+				// plants
+				r.Get("/plants", s.handleListPlants)
+				r.Post("/plants", ownOnly(s.handleCreatePlant))
+				r.Get("/plants/templates", s.handlePlantTemplates)
+				r.Post("/plants/done", s.handlePlantsDone)
+				r.Get("/plants/{id}", s.handleGetPlant)
+				r.Put("/plants/{id}", ownOnly(s.handleUpdatePlant))
+				r.Delete("/plants/{id}", ownOnly(s.handleDeletePlant))
+				r.Post("/plants/{id}/done", s.handlePlantDone)
+				r.Get("/templates", s.handleTemplates)
+
+				// upkeep
+				r.Get("/jobs", s.handleListJobs)
+				r.Post("/jobs", ownOnly(s.handleCreateJob))
+				r.Post("/jobs/bulk", ownOnly(s.handleCreateJobs))
+				r.Get("/jobs/{id}", s.handleGetJob)
+				r.Put("/jobs/{id}", ownOnly(s.handleUpdateJob))
+				r.Delete("/jobs/{id}", ownOnly(s.handleDeleteJob))
+				r.Post("/jobs/{id}/done", s.handleJobDone)
+				r.Post("/jobs/{id}/skip", ownOnly(s.handleJobSkip))
+				r.Post("/jobs/{id}/snooze", ownOnly(s.handleJobSnooze))
+				r.Post("/jobs/{id}/task", ownOnly(s.handleJobTask))
+
+				// the log
+				r.Get("/records", s.handleListRecords)
+				r.Post("/records", s.handleCreateRecord)
+				r.Get("/records/{id}", s.handleGetRecord)
+				r.Put("/records/{id}", s.handleUpdateRecord)
+				r.Delete("/records/{id}", s.handleDeleteRecord)
+				r.Post("/records/{id}/money", ownOnly(s.handleRecordMoney))
+
+				// meters
+				r.Get("/meters", s.handleListMeters)
+				r.Post("/meters", ownOnly(s.handleCreateMeter))
+				r.Get("/meters/{id}", s.handleGetMeter)
+				r.Put("/meters/{id}", ownOnly(s.handleUpdateMeter))
+				r.Delete("/meters/{id}", ownOnly(s.handleDeleteMeter))
+				r.Get("/meters/{id}/readings", s.handleListReadings)
+				r.Post("/meters/{id}/readings", s.handleCreateReading)
+				r.Get("/meters/{id}/usage", s.handleUsage)
+				r.Put("/readings/{id}", ownOnly(s.handleUpdateReading))
+				r.Delete("/readings/{id}", ownOnly(s.handleDeleteReading))
+
+				// papers and links kept with things
+				r.Post("/attachments", ownOnly(s.handleCreateAttachment))
+				r.Delete("/attachments/{id}", ownOnly(s.handleDeleteAttachment))
+			})
 
 			// the other Pocket apps
 			r.Get("/links/money/accounts", s.handlePickMoneyAccounts)
@@ -178,6 +189,14 @@ func (s *Server) Router() http.Handler {
 }
 
 // ---------- helpers ----------
+
+// userEmail is the signed-in person's email for the SDK handlers.
+func userEmail(r *http.Request) string {
+	if u := userFrom(r.Context()); u != nil {
+		return u.Email
+	}
+	return ""
+}
 
 func (s *Server) logging(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

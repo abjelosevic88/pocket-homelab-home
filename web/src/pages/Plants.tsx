@@ -3,7 +3,8 @@ import type React from 'react'
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, V1 } from '../lib/api'
-import { announceChange, useData, useOnChange } from '../lib/data'
+import { announceChange, useData, useOnChange, useMine } from '../lib/data'
+import { FromLine } from '../components/Shared'
 import { fmtDate, todayISO } from '../lib/format'
 import { repeatText, useHomeFilter } from '../lib/home'
 import { CARE_OF, GONE, LIGHT_NAME, PLANT_KIND_NAME, careDue, dueCare, nextCare, wateredText } from '../lib/plants'
@@ -97,6 +98,7 @@ export function PlantPage() {
   const { toast } = useToast()
   const { homes } = useData()
   const { data, reload, error } = useAsync(() => api.get<PlantData>(`${V1}/plants/${id}`), [id])
+  const isMine = useMine()
   useOnChange(reload)
   const { done, busy } = useCareDone()
   const [modal, setModal] = useState<'' | 'edit' | 'care' | 'log' | 'attach' | 'delete'>('')
@@ -104,6 +106,7 @@ export function PlantPage() {
   if (error) return <div className="callout danger"><Icon name="alert" size={15} />{error}</div>
   if (!data) return <Loading />
   const p = data.plant
+  const mine = isMine(p.home_id)
   const many = (homes || []).filter(h => !h.archived).length > 1
   const care = p.care.filter(c => c.status !== 'done')
   const hasWater = care.some(c => c.care === 'water')
@@ -125,18 +128,19 @@ export function PlantPage() {
       <div className="row wrap toolbar">
         {!p.archived && hasWater && <button type="button" className="btn primary" disabled={!!busy} onClick={() => done(p.id, p.name, 'water')}><Icon name="droplet" size={15} />Watered</button>}
         {!p.archived && <button type="button" className="btn" onClick={() => setModal('log')}><Icon name="note" size={15} />Log care</button>}
-        <button type="button" className="btn" onClick={() => setModal('care')}><Icon name="repeat" size={15} />Care schedule</button>
+        {mine && <button type="button" className="btn" onClick={() => setModal('care')}><Icon name="repeat" size={15} />Care schedule</button>}
         <span className="grow" />
-        <button type="button" className="btn ghost" onClick={() => setModal('edit')}><Icon name="edit" size={15} />Edit</button>
-        <button type="button" className="btn ghost danger-text" onClick={() => setModal('delete')}><Icon name="trash" size={15} />Delete</button>
+        {mine && <button type="button" className="btn ghost" onClick={() => setModal('edit')}><Icon name="edit" size={15} />Edit</button>}
+        {mine && <button type="button" className="btn ghost danger-text" onClick={() => setModal('delete')}><Icon name="trash" size={15} />Delete</button>}
       </div>
+      <FromLine homeId={p.home_id} />
       {p.archived && <div className="callout"><Icon name="leaf" size={15} /><div className="grow">{GONE[p.gone_reason] || 'Gone'}{p.gone_on ? ` on ${fmtDate(p.gone_on)}` : ''}. Its care is paused; the history stays.</div>
-        <button type="button" className="btn sm" onClick={back}>It's back</button></div>}
+        {mine && <button type="button" className="btn sm" onClick={back}>It's back</button>}</div>}
       <div className="home-grid">
         <div className="stack">
-          <Card title="Care" flush actions={<button type="button" className="btn ghost sm" onClick={() => setModal('care')}><Icon name="edit" size={14} />Change</button>}>
+          <Card title="Care" flush actions={mine ? <button type="button" className="btn ghost sm" onClick={() => setModal('care')}><Icon name="edit" size={14} />Change</button> : undefined}>
             {care.length === 0 ? <div className="pad stack"><p className="muted">No care planned for it.</p>
-              <div className="row"><button type="button" className="btn sm" onClick={() => setModal('care')}><Icon name="plus" size={14} />Plan its care</button></div></div>
+              {mine && <div className="row"><button type="button" className="btn sm" onClick={() => setModal('care')}><Icon name="plus" size={14} />Plan its care</button></div>}</div>
               : <div className="list">{care.map(c => (
                 <div key={c.id} className="list-row job-row">
                   <span className={`list-ico plant-ico st-${c.status}`}><Icon name={CARE_OF[c.care]?.icon || 'leaf'} size={16} /></span>
@@ -158,13 +162,13 @@ export function PlantPage() {
             <dl className="set-dl">{rows.filter(([, v]) => v).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
             {p.notes && <p className="notes">{p.notes}</p>}
           </Card>
-          <Card title="Links" sub="A care guide, where you bought it, a photo" flush actions={<button type="button" className="btn ghost sm" onClick={() => setModal('attach')}><Icon name="plus" size={14} />Add</button>}>
+          <Card title="Links" sub="A care guide, where you bought it, a photo" flush actions={mine ? <button type="button" className="btn ghost sm" onClick={() => setModal('attach')}><Icon name="plus" size={14} />Add</button> : undefined}>
             {data.attachments.length === 0 ? <p className="muted pad">Keep a web link or a document with it.</p>
               : <div className="list">{data.attachments.map(a => (
                 <div key={a.id} className="list-row">
                   <span className="list-ico"><Icon name={a.kind === 'document' ? 'file' : 'link'} size={16} /></span>
                   <span className="grow row-main">{a.open_url ? <a href={a.open_url} target="_blank" rel="noreferrer" className="row-title">{a.title}</a> : <span className="row-title">{a.title}</span>}</span>
-                  <button type="button" className="btn ghost sm icon-only" onClick={() => detach(a)} aria-label={`Remove ${a.title}`} title="Remove"><Icon name="x" size={14} /></button>
+                  {mine && <button type="button" className="btn ghost sm icon-only" onClick={() => detach(a)} aria-label={`Remove ${a.title}`} title="Remove"><Icon name="x" size={14} /></button>}
                 </div>))}</div>}
           </Card>
         </div>

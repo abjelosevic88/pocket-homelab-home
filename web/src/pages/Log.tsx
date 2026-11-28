@@ -3,7 +3,8 @@ import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, V1 } from '../lib/api'
 import { useApp } from '../lib/app-context'
-import { announceChange, useData, useOnChange } from '../lib/data'
+import { announceChange, useData, useOnChange, useMine } from '../lib/data'
+import { FromLine, byWhom, useMe } from '../components/Shared'
 import { fmtDate } from '../lib/format'
 import { RECORD_KINDS, RECORD_KIND_ICON, RECORD_KIND_NAME, money, useHomeFilter } from '../lib/home'
 import type { Attachment, HomeRecord, MoneyResult, SpendRow } from '../lib/types'
@@ -80,6 +81,8 @@ export function RecordPage() {
   const { settings } = useApp()
   const { toast } = useToast()
   const { data, reload, error } = useAsync(() => api.get<RecordData>(`${V1}/records/${id}`), [id])
+  const isMine = useMine()
+  const me = useMe()
   useOnChange(reload)
   const [modal, setModal] = useState<'' | 'edit' | 'attach' | 'delete'>('')
   const [booking, setBooking] = useState(false)
@@ -87,6 +90,10 @@ export function RecordPage() {
   if (error) return <div className="callout danger"><Icon name="alert" size={15} />{error}</div>
   if (!data) return <Loading />
   const r = data.record
+  const mine = isMine(r.home_id)
+  // in a home shared with you, you change only what you logged yourself
+  const canChange = mine || (r.done_by === me && !r.money_tx_id)
+  const by = byWhom(r, me)
   const book = async () => {
     setBooking(true)
     try { const m = await api.post<MoneyResult>(`${V1}/records/${r.id}/money`); if (m.ok) toast(`Booked in Pocket Money${m.account ? ` on ${m.account}` : ''}`); else toast(m.error || 'Pocket Money did not answer', 'err'); reload() } catch (e) { toast(errMsg(e), 'err') } finally { setBooking(false) }
@@ -100,20 +107,22 @@ export function RecordPage() {
         {r.cost > 0 && <span className="big-num tnum">{money(r.cost, r.currency)}</span>}
       </div>
       <div className="row wrap toolbar">
-        <button type="button" className="btn" onClick={() => setModal('edit')}><Icon name="edit" size={15} />Edit</button>
-        <button type="button" className="btn" onClick={() => setModal('attach')}><Icon name="file" size={15} />Keep a paper</button>
+        {canChange && <button type="button" className="btn" onClick={() => setModal('edit')}><Icon name="edit" size={15} />Edit</button>}
+        {mine && <button type="button" className="btn" onClick={() => setModal('attach')}><Icon name="file" size={15} />Keep a paper</button>}
         <span className="grow" />
-        <button type="button" className="btn ghost danger-text" onClick={() => setModal('delete')}><Icon name="trash" size={15} />Delete</button>
+        {canChange && <button type="button" className="btn ghost danger-text" onClick={() => setModal('delete')}><Icon name="trash" size={15} />Delete</button>}
       </div>
+      <FromLine homeId={r.home_id} />
       <div className="home-grid">
         <Card title="Details">
           <dl className="set-dl">
             {r.thing_name && <div><dt>Appliance or part</dt><dd><Link to={`/things/${r.thing_id}`}>{r.thing_name}</Link></dd></div>}
             {r.plant_name && <div><dt>Plant</dt><dd><Link to={`/plants/${r.plant_id}`}>{r.plant_name}</Link></dd></div>}
             {r.job_title && <div><dt>{r.plant_id ? 'Care' : 'Upkeep'}</dt><dd><Link to={`/upkeep/${r.job_id}`}>{r.job_title}</Link></dd></div>}
+            {by && <div><dt>Logged</dt><dd>{by}</dd></div>}
             {r.pro_name && <div><dt>Who did it</dt><dd><Link to={`/pros/${r.pro_id}`}>{r.pro_name}</Link></dd></div>}
             <div><dt>Cost</dt><dd>{r.cost ? money(r.cost, r.currency) : 'Nothing'}</dd></div>
-            {moneyOn && r.cost > 0 && <div><dt>Pocket Money</dt><dd>{r.money_tx_id ? (data.money_url ? <a href={data.money_url} target="_blank" rel="noreferrer">Booked <Icon name="external" size={12} /></a> : 'Booked')
+            {moneyOn && mine && r.cost > 0 && <div><dt>Pocket Money</dt><dd>{r.money_tx_id ? (data.money_url ? <a href={data.money_url} target="_blank" rel="noreferrer">Booked <Icon name="external" size={12} /></a> : 'Booked')
               : <button type="button" className="btn sm" onClick={book} disabled={booking || settings?.money_via === ''} title={settings?.money_via === '' ? settings?.money_detail : ''}><Icon name="wallet" size={14} />{booking ? 'Booking…' : 'Book it in Pocket Money'}</button>}</dd></div>}
             {r.source !== 'web' && r.source !== 'demo' && <div><dt>Added by</dt><dd>{r.source === 'api' ? 'The API' : r.source === 'import' ? 'An import' : `Pocket ${r.source[0].toUpperCase()}${r.source.slice(1)}`}</dd></div>}
           </dl>
@@ -125,7 +134,7 @@ export function RecordPage() {
               <div key={a.id} className="list-row">
                 <span className="list-ico"><Icon name={a.kind === 'document' ? 'file' : 'link'} size={16} /></span>
                 <span className="grow row-main">{a.open_url ? <a href={a.open_url} target="_blank" rel="noreferrer" className="row-title">{a.title}</a> : <span className="row-title">{a.title}</span>}</span>
-                <button type="button" className="btn ghost sm icon-only" aria-label={`Remove ${a.title}`} onClick={async () => { await api.del(`${V1}/attachments/${a.id}`).catch(() => {}); reload() }}><Icon name="x" size={14} /></button>
+                {mine && <button type="button" className="btn ghost sm icon-only" aria-label={`Remove ${a.title}`} onClick={async () => { await api.del(`${V1}/attachments/${a.id}`).catch(() => {}); reload() }}><Icon name="x" size={14} /></button>}
               </div>))}</div>}
         </Card>
       </div>

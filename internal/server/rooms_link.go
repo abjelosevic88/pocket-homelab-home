@@ -21,6 +21,12 @@ func (s *Server) handleHomePlans(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := map[string]any{"plans": []any{}, "connected": false}
+	if !h.Mine {
+		// the plans are in the owner's Pocket Rooms, not the person's
+		out["detail"] = "The floor plans are in " + firstNonEmpty(h.OwnerName, "the owner") + "'s Pocket Rooms."
+		writeJSON(w, http.StatusOK, out)
+		return
+	}
 	sib, err := s.clients(ctx, uid).conn(ctx, appRooms, scopeRoomsRead)
 	if err != nil {
 		out["detail"] = err.Error()

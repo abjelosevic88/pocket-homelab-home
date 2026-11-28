@@ -141,6 +141,11 @@ func (s *Server) handleGetJob(w http.ResponseWriter, r *http.Request) {
 	}
 	recs, _, _ := s.store.ListRecords(ctx, uid, store.RecordFilter{JobID: j.ID, Limit: 50})
 	out := map[string]any{"job": j, "records": recs, "task_url": "", "calendar_url": ""}
+	if j.UserID != uid {
+		// the task and the event are in the owner's Tasks and Calendar
+		writeJSON(w, http.StatusOK, out)
+		return
+	}
 	if j.TaskID != nil {
 		out["task_url"] = s.siblingLink(ctx, uid, appTasks, "/tasks/"+itoa(*j.TaskID))
 	}
@@ -349,14 +354,17 @@ func (s *Server) handleJobDone(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, code, msg)
 		return
 	}
-	s.syncCalendarSoon(uid)
+	s.syncCalendarSoon(j.UserID)
 	writeJSON(w, http.StatusOK, out)
 }
 
 // markDone does one job: the log entry (plant care is logged as "Watered
 // Monstera", kind plant), the next due date and the events. A message comes
-// back with the HTTP status when it can't be done.
-func (s *Server) markDone(ctx context.Context, uid int64, j *store.Job, in doneInput) (map[string]any, int, string) {
+// back with the HTTP status when it can't be done. actor is who did it: the
+// owner, or someone the home is shared with — the job and its log entry stay
+// the owner's (done_by says who), and then no cost goes to Pocket Money.
+func (s *Server) markDone(ctx context.Context, actor int64, j *store.Job, in doneInput) (map[string]any, int, string) {
+	uid := j.UserID
 	if in.Date == "" {
 		in.Date = store.Today()
 	}
@@ -376,12 +384,12 @@ func (s *Server) markDone(ctx context.Context, uid int64, j *store.Job, in doneI
 			return nil, http.StatusBadRequest, "unknown kind, or a negative cost"
 		}
 		pro := in.ProID
-		if pro == nil {
-			pro = j.ProID
+		if pro == nil || actor != uid {
+			pro = j.ProID // the pros are the owner's
 		}
 		rec = &store.Record{HomeID: j.HomeID, ThingID: j.ThingID, PlantID: j.PlantID, JobID: &j.ID, ProID: pro, Date: in.Date, Kind: kind,
 			Title: title, Notes: strings.TrimSpace(in.Notes), Cost: in.Cost, Currency: j.Currency,
-			Source: firstNonEmpty(linkApp(ctx), "web"), ExternalID: strings.TrimSpace(in.ExternalID)}
+			Source: firstNonEmpty(linkApp(ctx), "web"), ExternalID: strings.TrimSpace(in.ExternalID), DoneBy: &actor}
 	}
 	if err := s.store.CompleteJob(ctx, uid, j, in.Date, rec); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
@@ -396,7 +404,7 @@ func (s *Server) markDone(ctx context.Context, uid int64, j *store.Job, in doneI
 	if rec != nil {
 		nr, _ := s.store.GetRecord(ctx, uid, rec.ID)
 		out["record"] = nr
-		if rec.Cost > 0 && s.wantsMoney(ctx, uid, in.Money) {
+		if rec.Cost > 0 && actor == uid && s.wantsMoney(ctx, uid, in.Money) {
 			out["money"] = s.bookRecord(ctx, uid, nr, in.AccountID, in.CategoryID)
 		}
 		s.publish(ctx, uid, "home.record_added", "record:"+itoa(rec.ID), recordPayload(nr))

@@ -44,13 +44,15 @@ func scanID(n sql.NullInt64) *int64 {
 
 // ---------- homes ----------
 
-const homeCols = `id, user_id, name, kind, address, year_built, area_m2, currency, notes, money_tag, archived, sort, created_at, updated_at`
+const homeCols = `id, user_id, name, kind, address, year_built, area_m2, currency, notes, money_tag, archived, sort, created_at, updated_at, share,
+	(SELECT COALESCE(NULLIF(u.name, ''), u.email) FROM users u WHERE u.id = homes.user_id)`
 
 func scanHome(row interface{ Scan(...any) error }) (*Home, error) {
 	var h Home
 	var yb sql.NullInt64
 	var area sql.NullFloat64
-	if err := row.Scan(&h.ID, &h.UserID, &h.Name, &h.Kind, &h.Address, &yb, &area, &h.Currency, &h.Notes, &h.MoneyTag, &h.Archived, &h.Sort, &h.CreatedAt, &h.UpdatedAt); err != nil {
+	if err := row.Scan(&h.ID, &h.UserID, &h.Name, &h.Kind, &h.Address, &yb, &area, &h.Currency, &h.Notes, &h.MoneyTag, &h.Archived, &h.Sort, &h.CreatedAt, &h.UpdatedAt, &h.Share,
+		&h.OwnerName); err != nil {
 		return nil, err
 	}
 	if yb.Valid {
@@ -64,9 +66,12 @@ func scanHome(row interface{ Scan(...any) error }) (*Home, error) {
 	return &h, nil
 }
 
-// ListHomes lists a person's homes with their counts (archived last).
+// ListHomes lists a person's homes with their counts (archived last), then
+// the homes others shared with them (when ctx carries those).
 func (s *Store) ListHomes(ctx context.Context, uid int64) ([]Home, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT `+homeCols+` FROM homes WHERE user_id = ? ORDER BY archived, sort, id`, uid)
+	cond, args := vis(ctx, "user_id", "id", uid)
+	args = append(args, uid)
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+homeCols+` FROM homes WHERE `+cond+` ORDER BY user_id <> ?, archived, sort, id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -83,22 +88,36 @@ func (s *Store) ListHomes(ctx context.Context, uid int64) ([]Home, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	today := Today()
 	for i := range out {
-		h := &out[i]
-		_ = s.DB.QueryRowContext(ctx, `SELECT COUNT(1) FROM things WHERE user_id = ? AND home_id = ? AND archived = 0`, uid, h.ID).Scan(&h.Things)
-		_ = s.DB.QueryRowContext(ctx, `SELECT COUNT(1),
-			COALESCE(SUM(CASE WHEN due_on < ? THEN 1 ELSE 0 END), 0),
-			COALESCE(SUM(CASE WHEN due_on >= ? AND julianday(due_on) - julianday(?) <= soon_days THEN 1 ELSE 0 END), 0)
-			FROM jobs WHERE user_id = ? AND home_id = ? AND paused = 0 AND finished_at = ''`, today, today, today, uid, h.ID).Scan(&h.Open, &h.Overdue, &h.DueSoon)
+		s.homeFigures(ctx, uid, &out[i])
 	}
 	return out, nil
 }
 
-// GetHome reads one of the person's homes.
+// homeFigures fills in the counts and whose home it is.
+func (s *Store) homeFigures(ctx context.Context, uid int64, h *Home) {
+	today := Today()
+	h.Mine = h.UserID == uid
+	if h.Mine {
+		h.OwnerName = ""
+	}
+	_ = s.DB.QueryRowContext(ctx, `SELECT COUNT(1) FROM things WHERE user_id = ? AND home_id = ? AND archived = 0`, h.UserID, h.ID).Scan(&h.Things)
+	_ = s.DB.QueryRowContext(ctx, `SELECT COUNT(1),
+		COALESCE(SUM(CASE WHEN due_on < ? THEN 1 ELSE 0 END), 0),
+		COALESCE(SUM(CASE WHEN due_on >= ? AND julianday(due_on) - julianday(?) <= soon_days THEN 1 ELSE 0 END), 0)
+		FROM jobs WHERE user_id = ? AND home_id = ? AND paused = 0 AND finished_at = ''`, today, today, today, h.UserID, h.ID).Scan(&h.Open, &h.Overdue, &h.DueSoon)
+}
+
+// GetHome reads one of the person's homes, or one shared with them (when
+// ctx carries those), with its counts.
 func (s *Store) GetHome(ctx context.Context, uid, id int64) (*Home, error) {
-	h, err := scanHome(s.DB.QueryRowContext(ctx, `SELECT `+homeCols+` FROM homes WHERE id = ? AND user_id = ?`, id, uid))
-	return h, notFound(err)
+	cond, args := vis(ctx, "user_id", "id", uid)
+	h, err := scanHome(s.DB.QueryRowContext(ctx, `SELECT `+homeCols+` FROM homes WHERE id = ? AND `+cond, append([]any{id}, args...)...))
+	if err != nil {
+		return nil, notFound(err)
+	}
+	s.homeFigures(ctx, uid, h)
+	return h, nil
 }
 
 // CreateHome adds a home.
@@ -106,20 +125,20 @@ func (s *Store) CreateHome(ctx context.Context, uid int64, h *Home) error {
 	if h.Currency == "" {
 		h.Currency = "EUR"
 	}
-	res, err := s.DB.ExecContext(ctx, `INSERT INTO homes (user_id, name, kind, address, year_built, area_m2, currency, notes, money_tag, archived, sort)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, uid, h.Name, h.Kind, h.Address, h.YearBuilt, h.AreaM2, h.Currency, h.Notes, h.MoneyTag, boolInt(h.Archived), h.Sort)
+	res, err := s.DB.ExecContext(ctx, `INSERT INTO homes (user_id, name, kind, address, year_built, area_m2, currency, notes, money_tag, archived, sort, share)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, uid, h.Name, h.Kind, h.Address, h.YearBuilt, h.AreaM2, h.Currency, h.Notes, h.MoneyTag, boolInt(h.Archived), h.Sort, h.Share)
 	if err != nil {
 		return err
 	}
 	h.ID, _ = res.LastInsertId()
-	h.UserID = uid
+	h.UserID, h.Mine = uid, true
 	return nil
 }
 
 // UpdateHome saves a home.
 func (s *Store) UpdateHome(ctx context.Context, uid int64, h *Home) error {
-	res, err := s.DB.ExecContext(ctx, `UPDATE homes SET name = ?, kind = ?, address = ?, year_built = ?, area_m2 = ?, currency = ?, notes = ?, money_tag = ?, archived = ?, sort = ?, updated_at = ?
-		WHERE id = ? AND user_id = ?`, h.Name, h.Kind, h.Address, h.YearBuilt, h.AreaM2, h.Currency, h.Notes, h.MoneyTag, boolInt(h.Archived), h.Sort, Now(), h.ID, uid)
+	res, err := s.DB.ExecContext(ctx, `UPDATE homes SET name = ?, kind = ?, address = ?, year_built = ?, area_m2 = ?, currency = ?, notes = ?, money_tag = ?, archived = ?, sort = ?, share = ?, updated_at = ?
+		WHERE id = ? AND user_id = ?`, h.Name, h.Kind, h.Address, h.YearBuilt, h.AreaM2, h.Currency, h.Notes, h.MoneyTag, boolInt(h.Archived), h.Sort, h.Share, Now(), h.ID, uid)
 	return affected(res, err)
 }
 
@@ -183,8 +202,8 @@ type ThingFilter struct {
 
 // ListThings lists a person's things with their upkeep figures.
 func (s *Store) ListThings(ctx context.Context, uid int64, f ThingFilter) ([]Thing, error) {
-	q := `SELECT ` + thingCols + ` FROM things t JOIN homes h ON h.id = t.home_id WHERE t.user_id = ?`
-	args := []any{uid}
+	cond, args := vis(ctx, "t.user_id", "t.home_id", uid)
+	q := `SELECT ` + thingCols + ` FROM things t JOIN homes h ON h.id = t.home_id WHERE ` + cond
 	if f.HomeID > 0 {
 		q += ` AND t.home_id = ?`
 		args = append(args, f.HomeID)
@@ -233,16 +252,17 @@ func (s *Store) thingFigures(ctx context.Context, uid int64, t *Thing) {
 	today := Today()
 	var next sql.NullString
 	_ = s.DB.QueryRowContext(ctx, `SELECT COUNT(1), COALESCE(SUM(CASE WHEN due_on < ? THEN 1 ELSE 0 END), 0), MIN(due_on)
-		FROM jobs WHERE user_id = ? AND thing_id = ? AND paused = 0 AND finished_at = ''`, today, uid, t.ID).Scan(&t.Open, &t.Overdue, &next)
+		FROM jobs WHERE user_id = ? AND thing_id = ? AND paused = 0 AND finished_at = ''`, today, t.UserID, t.ID).Scan(&t.Open, &t.Overdue, &next)
 	t.NextDue = next.String
 	var last sql.NullString
-	_ = s.DB.QueryRowContext(ctx, `SELECT MAX(date), COALESCE(SUM(cost), 0) FROM records WHERE user_id = ? AND thing_id = ?`, uid, t.ID).Scan(&last, &t.Spent)
+	_ = s.DB.QueryRowContext(ctx, `SELECT MAX(date), COALESCE(SUM(cost), 0) FROM records WHERE user_id = ? AND thing_id = ?`, t.UserID, t.ID).Scan(&last, &t.Spent)
 	t.LastDone = last.String
 }
 
 // GetThing reads one of the person's things.
 func (s *Store) GetThing(ctx context.Context, uid, id int64) (*Thing, error) {
-	t, err := scanThing(s.DB.QueryRowContext(ctx, `SELECT `+thingCols+` FROM things t JOIN homes h ON h.id = t.home_id WHERE t.id = ? AND t.user_id = ?`, id, uid))
+	cond, args := vis(ctx, "t.user_id", "t.home_id", uid)
+	t, err := scanThing(s.DB.QueryRowContext(ctx, `SELECT `+thingCols+` FROM things t JOIN homes h ON h.id = t.home_id WHERE t.id = ? AND `+cond, append([]any{id}, args...)...))
 	if err != nil {
 		return nil, notFound(err)
 	}
@@ -285,7 +305,7 @@ func (s *Store) UpdateThing(ctx context.Context, uid int64, t *Thing) error {
 
 // DeleteThing removes a thing; its log stays (without the thing), its upkeep goes.
 func (s *Store) DeleteThing(ctx context.Context, uid, id int64) ([]Job, error) {
-	jobs, err := s.ListJobs(ctx, uid, JobFilter{ThingID: id, All: true})
+	jobs, err := s.ListJobs(OwnOnly(ctx), uid, JobFilter{ThingID: id, All: true})
 	if err != nil {
 		return nil, err
 	}

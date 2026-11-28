@@ -24,8 +24,8 @@ func scanMeter(row interface{ Scan(...any) error }) (*Meter, error) {
 
 // ListMeters lists a person's meters with their last reading.
 func (s *Store) ListMeters(ctx context.Context, uid, homeID int64) ([]Meter, error) {
-	q := `SELECT ` + meterCols + ` FROM meters m JOIN homes h ON h.id = m.home_id WHERE m.user_id = ?`
-	args := []any{uid}
+	cond, args := vis(ctx, "m.user_id", "m.home_id", uid)
+	q := `SELECT ` + meterCols + ` FROM meters m JOIN homes h ON h.id = m.home_id WHERE ` + cond
 	if homeID > 0 {
 		q += ` AND m.home_id = ?`
 		args = append(args, homeID)
@@ -54,8 +54,8 @@ func (s *Store) ListMeters(ctx context.Context, uid, homeID int64) ([]Meter, err
 }
 
 func (s *Store) meterLast(ctx context.Context, uid int64, m *Meter) {
-	_ = s.DB.QueryRowContext(ctx, `SELECT COUNT(1) FROM readings WHERE user_id = ? AND meter_id = ?`, uid, m.ID).Scan(&m.Readings)
-	rs, err := s.ListReadings(ctx, uid, m.ID, 2)
+	_ = s.DB.QueryRowContext(ctx, `SELECT COUNT(1) FROM readings WHERE user_id = ? AND meter_id = ?`, m.UserID, m.ID).Scan(&m.Readings)
+	rs, err := s.ListReadings(ctx, m.UserID, m.ID, 2)
 	if err == nil && len(rs) > 0 {
 		last := rs[len(rs)-1]
 		m.Last = &last
@@ -64,7 +64,8 @@ func (s *Store) meterLast(ctx context.Context, uid int64, m *Meter) {
 
 // GetMeter reads one meter.
 func (s *Store) GetMeter(ctx context.Context, uid, id int64) (*Meter, error) {
-	m, err := scanMeter(s.DB.QueryRowContext(ctx, `SELECT `+meterCols+` FROM meters m JOIN homes h ON h.id = m.home_id WHERE m.id = ? AND m.user_id = ?`, id, uid))
+	cond, args := vis(ctx, "m.user_id", "m.home_id", uid)
+	m, err := scanMeter(s.DB.QueryRowContext(ctx, `SELECT `+meterCols+` FROM meters m JOIN homes h ON h.id = m.home_id WHERE m.id = ? AND `+cond, append([]any{id}, args...)...))
 	if err != nil {
 		return nil, notFound(err)
 	}

@@ -3,7 +3,8 @@ import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, V1 } from '../lib/api'
 import { useApp } from '../lib/app-context'
-import { announceChange, useData, useOnChange } from '../lib/data'
+import { announceChange, useData, useOnChange, useMine } from '../lib/data'
+import { FromLine } from '../components/Shared'
 import { fmtDate } from '../lib/format'
 import { STATUS_NAME, money, repeatText, useHomeFilter } from '../lib/home'
 import type { HomeRecord, Job, JobStatus } from '../lib/types'
@@ -63,6 +64,7 @@ export function JobPage() {
   const { settings } = useApp()
   const { toast } = useToast()
   const { data, reload, error } = useAsync(() => api.get<JobData>(`${V1}/jobs/${id}`), [id])
+  const isMine = useMine()
   useOnChange(reload)
   const [edit, setEdit] = useState(false)
   const [done, setDone] = useState(false)
@@ -72,6 +74,7 @@ export function JobPage() {
   if (error) return <div className="callout danger"><Icon name="alert" size={15} />{error}</div>
   if (!data) return <Loading />
   const j = data.job
+  const mine = isMine(j.home_id)
   const act = async (fn: () => Promise<unknown>, msg: string) => { try { await fn(); toast(msg); announceChange(); reload() } catch (e) { toast(errMsg(e), 'err') } }
   const tasksOn = settings && settings.tasks_mode !== 'off'
   const tasksReady = settings?.tasks_via !== ''
@@ -88,15 +91,16 @@ export function JobPage() {
       </div>
       <div className="row wrap toolbar">
         {j.status !== 'done' && <button type="button" className="btn primary" onClick={() => setDone(true)}><Icon name="check" size={15} />Mark done</button>}
-        {j.status !== 'done' && <button type="button" className="btn" onClick={e => setSnooze(rectOf(e.currentTarget))}><Icon name="clock" size={15} />Later</button>}
-        {j.every_n > 0 && j.status !== 'done' && <button type="button" className="btn" onClick={() => act(() => api.post(`${V1}/jobs/${j.id}/skip`), 'Skipped this time')}><Icon name="repeat" size={15} />Skip this time</button>}
-        {tasksOn && j.status !== 'done' && (data.task_url ? <a className="btn" href={data.task_url} target="_blank" rel="noreferrer"><Icon name="check-square" size={15} />In Pocket Tasks</a>
+        {mine && j.status !== 'done' && <button type="button" className="btn" onClick={e => setSnooze(rectOf(e.currentTarget))}><Icon name="clock" size={15} />Later</button>}
+        {mine && j.every_n > 0 && j.status !== 'done' && <button type="button" className="btn" onClick={() => act(() => api.post(`${V1}/jobs/${j.id}/skip`), 'Skipped this time')}><Icon name="repeat" size={15} />Skip this time</button>}
+        {mine && tasksOn && j.status !== 'done' && (data.task_url ? <a className="btn" href={data.task_url} target="_blank" rel="noreferrer"><Icon name="check-square" size={15} />In Pocket Tasks</a>
           : <button type="button" className="btn" disabled={!tasksReady} title={tasksReady ? 'Add it to your task list, with its due date' : settings?.tasks_detail}
             onClick={() => act(() => api.post(`${V1}/jobs/${j.id}/task`), 'Added to Pocket Tasks')}><Icon name="check-square" size={15} />Add to my tasks</button>)}
         <span className="grow" />
-        <button type="button" className="btn ghost" onClick={() => setEdit(true)}><Icon name="edit" size={15} />Edit</button>
-        <button type="button" className="btn ghost danger-text" onClick={() => setDel(true)}><Icon name="trash" size={15} />Delete</button>
+        {mine && <button type="button" className="btn ghost" onClick={() => setEdit(true)}><Icon name="edit" size={15} />Edit</button>}
+        {mine && <button type="button" className="btn ghost danger-text" onClick={() => setDel(true)}><Icon name="trash" size={15} />Delete</button>}
       </div>
+      <FromLine homeId={j.home_id} />
       {snooze && <Menu anchor={snooze} onClose={() => setSnooze(null)} items={[3, 7, 14, 30].map(d => ({ label: `${d} days later`, onSelect: () => act(() => api.post(`${V1}/jobs/${j.id}/snooze`, { days: d }), `Moved ${d} days`) }))} />}
       <div className="home-grid">
         <Card title="Details">
@@ -107,7 +111,7 @@ export function JobPage() {
             {j.last_done && <div><dt>Last done</dt><dd>{fmtDate(j.last_done)} · {j.done_count} {j.done_count === 1 ? 'time' : 'times'} in all</dd></div>}
             {j.pro_name && <div><dt>Who</dt><dd><Link to={`/pros/${j.pro_id}`}>{j.pro_name}</Link></dd></div>}
             {j.est_cost != null && <div><dt>Usual cost</dt><dd>{money(j.est_cost, j.currency)}</dd></div>}
-            {settings?.calendar_sync && <div><dt>Calendar</dt><dd>{j.cal_event_id ? (data.calendar_url ? <a href={data.calendar_url} target="_blank" rel="noreferrer">On your calendar</a> : 'On your calendar') : j.paused || j.status === 'done' ? 'Not shown' : 'Added within minutes'}</dd></div>}
+            {mine && settings?.calendar_sync && <div><dt>Calendar</dt><dd>{j.cal_event_id ? (data.calendar_url ? <a href={data.calendar_url} target="_blank" rel="noreferrer">On your calendar</a> : 'On your calendar') : j.paused || j.status === 'done' ? 'Not shown' : 'Added within minutes'}</dd></div>}
           </dl>
           {j.notes && <p className="notes">{j.notes}</p>}
         </Card>

@@ -74,7 +74,7 @@ func (s *Server) handleGetMeter(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err, "meter")
 		return
 	}
-	rs, _ := s.store.ListReadings(ctx, uid, m.ID, 0)
+	rs, _ := s.store.ListReadings(ctx, m.UserID, m.ID, 0)
 	writeJSON(w, http.StatusOK, map[string]any{"meter": m, "readings": reverse(rs), "usage": store.MonthlyUsage(rs, m.PricePerUnit, 13, store.Today()), "summary": usageSummary(rs, m)})
 }
 
@@ -185,11 +185,12 @@ func (s *Server) handleListReadings(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	uid := actorID(ctx)
 	id := idParam(r, "id")
-	if _, err := s.store.GetMeter(ctx, uid, id); err != nil {
+	m, err := s.store.GetMeter(ctx, uid, id)
+	if err != nil {
 		s.fail(w, err, "meter")
 		return
 	}
-	rs, err := s.store.ListReadings(ctx, uid, id, queryInt(r, "limit"))
+	rs, err := s.store.ListReadings(ctx, m.UserID, id, queryInt(r, "limit"))
 	if err != nil {
 		s.fail(w, err, "readings")
 		return
@@ -209,7 +210,7 @@ func (s *Server) handleUsage(w http.ResponseWriter, r *http.Request) {
 	if months <= 0 || months > 60 {
 		months = 12
 	}
-	rs, _ := s.store.ListReadings(ctx, uid, m.ID, 0)
+	rs, _ := s.store.ListReadings(ctx, m.UserID, m.ID, 0)
 	writeJSON(w, http.StatusOK, map[string]any{"meter": m, "months": store.MonthlyUsage(rs, m.PricePerUnit, months, store.Today()), "summary": usageSummary(rs, m)})
 }
 
@@ -220,14 +221,16 @@ type readingInput struct {
 	Note   *string  `json:"note"`
 }
 
+// handleCreateReading adds a reading; people the home is shared with may
+// read the meter too (the reading is kept with the owner's meter).
 func (s *Server) handleCreateReading(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	uid := actorID(ctx)
-	m, err := s.store.GetMeter(ctx, uid, idParam(r, "id"))
+	m, err := s.store.GetMeter(ctx, actorID(ctx), idParam(r, "id"))
 	if err != nil {
 		s.fail(w, err, "meter")
 		return
 	}
+	uid := m.UserID
 	var in readingInput
 	if err := decode(r, &in); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid json")

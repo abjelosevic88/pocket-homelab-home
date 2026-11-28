@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	core "github.com/abjelosevic88/pocket-homelab-core/sdk"
 	"github.com/abjelosevic88/pocket-homelab-home/internal/store"
 )
 
@@ -68,6 +69,7 @@ type homeInput struct {
 	MoneyTag  *string  `json:"money_tag"`
 	Archived  *bool    `json:"archived"`
 	Sort      *int     `json:"sort"`
+	Share     *string  `json:"share"`
 }
 
 func (in homeInput) apply(h *store.Home, keys map[string]bool) string {
@@ -100,6 +102,9 @@ func (in homeInput) apply(h *store.Home, keys map[string]bool) string {
 	}
 	if in.Sort != nil {
 		h.Sort = *in.Sort
+	}
+	if in.Share != nil {
+		h.Share = strings.TrimSpace(*in.Share)
 	}
 	switch {
 	case h.Name == "" || len(h.Name) > 120:
@@ -136,15 +141,33 @@ func (s *Server) handleGetHome(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err, "home")
 		return
 	}
-	if hs, err := s.store.ListHomes(ctx, uid); err == nil {
-		for _, x := range hs {
-			if x.ID == h.ID {
-				h = &x
+	atts, _ := s.store.ListAttachments(ctx, h.UserID, "home", h.ID)
+	out := map[string]any{"home": h, "attachments": s.attachmentViews(ctx, uid, atts), "shared_with": []string{}}
+	if h.Mine && h.Share != "" {
+		// the people it reaches, for "Shared with Ana and Kid"
+		names := []string{}
+		for _, m := range s.core.ShareMembers(ctx, userFrom(ctx).Email, h.Share) {
+			name := m.Email
+			if f := strings.Fields(m.Name); len(f) > 0 {
+				name = f[0]
 			}
+			names = append(names, name)
 		}
+		out["shared_with"] = names
 	}
-	atts, _ := s.store.ListAttachments(ctx, uid, "home", h.ID)
-	writeJSON(w, http.StatusOK, map[string]any{"home": h, "attachments": s.attachmentViews(ctx, uid, atts)})
+	writeJSON(w, http.StatusOK, out)
+}
+
+// homeRefs tells Core what a home's notes point to (docs/refs.md), so the
+// note or task it links shows the home under "Linked from".
+func (s *Server) homeRefs(ctx context.Context, h *store.Home) {
+	u := userFrom(ctx)
+	if !s.core.Configured() || u == nil || h == nil {
+		return
+	}
+	from := core.RefFrom{URI: core.URI("home", "home", itoa(h.ID)), Title: h.Name, URL: s.cfg.BaseURL + "/homes/" + itoa(h.ID)}
+	links := core.FindLinks(h.Notes + "\n" + h.Address)
+	go func() { _, _ = s.core.SetRefs(context.WithoutCancel(ctx), u.Email, from, links) }()
 }
 
 func (s *Server) handleCreateHome(w http.ResponseWriter, r *http.Request) {
@@ -162,10 +185,15 @@ func (s *Server) handleCreateHome(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, msg)
 		return
 	}
+	if msg := s.shareAllowed(ctx, userFrom(ctx).Email, h.Share, ""); msg != "" {
+		writeErr(w, http.StatusBadRequest, msg)
+		return
+	}
 	if err := s.store.CreateHome(ctx, uid, &h); err != nil {
 		s.fail(w, err, "create home")
 		return
 	}
+	s.homeRefs(ctx, &h)
 	writeJSON(w, http.StatusCreated, h)
 }
 
@@ -177,13 +205,22 @@ func (s *Server) handleUpdateHome(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err, "home")
 		return
 	}
+	if !h.Mine {
+		notYours(w, h.OwnerName)
+		return
+	}
 	var in homeInput
 	keys, err := decodeKeys(r, &in)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid json")
 		return
 	}
+	was := h.Share
 	if msg := in.apply(h, keys); msg != "" {
+		writeErr(w, http.StatusBadRequest, msg)
+		return
+	}
+	if msg := s.shareAllowed(ctx, userFrom(ctx).Email, h.Share, was); msg != "" {
 		writeErr(w, http.StatusBadRequest, msg)
 		return
 	}
@@ -191,6 +228,7 @@ func (s *Server) handleUpdateHome(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err, "save home")
 		return
 	}
+	s.homeRefs(ctx, h)
 	writeJSON(w, http.StatusOK, h)
 }
 
@@ -198,16 +236,25 @@ func (s *Server) handleDeleteHome(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	uid := actorID(ctx)
 	id := idParam(r, "id")
-	if err := s.store.OwnsHome(ctx, uid, id); err != nil {
+	h, err := s.store.GetHome(ctx, uid, id)
+	if err != nil {
 		s.fail(w, err, "home")
 		return
 	}
+	if !h.Mine {
+		notYours(w, h.OwnerName)
+		return
+	}
+	ctx = store.OwnOnly(ctx)
 	jobs, _ := s.store.ListJobs(ctx, uid, store.JobFilter{HomeID: id, All: true})
 	if err := s.store.DeleteHome(ctx, uid, id); err != nil {
 		s.fail(w, err, "delete home")
 		return
 	}
 	s.dropCalendarEvents(uid, jobs)
+	if u := userFrom(ctx); u != nil && s.core.Configured() {
+		go func() { _ = s.core.DropRefs(context.WithoutCancel(ctx), u.Email, core.URI("home", "home", itoa(id))) }()
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -313,7 +360,7 @@ func (s *Server) handleGetThing(w http.ResponseWriter, r *http.Request) {
 	}
 	jobs, _ := s.store.ListJobs(ctx, uid, store.JobFilter{ThingID: t.ID, All: true})
 	recs, _, _ := s.store.ListRecords(ctx, uid, store.RecordFilter{ThingID: t.ID, Limit: 100})
-	atts, _ := s.store.ListAttachments(ctx, uid, "thing", t.ID)
+	atts, _ := s.store.ListAttachments(ctx, t.UserID, "thing", t.ID)
 	writeJSON(w, http.StatusOK, map[string]any{"thing": t, "jobs": jobs, "records": recs, "attachments": s.attachmentViews(ctx, uid, atts),
 		"warranty": warrantyState(t.WarrantyUntil, store.Today()), "suggestions": templatesFor(t)})
 }

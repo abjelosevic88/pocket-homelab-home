@@ -118,9 +118,9 @@ func (s *Server) handleGetRecord(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err, "log entry")
 		return
 	}
-	atts, _ := s.store.ListAttachments(ctx, uid, "record", rec.ID)
+	atts, _ := s.store.ListAttachments(ctx, rec.UserID, "record", rec.ID)
 	out := map[string]any{"record": rec, "attachments": s.attachmentViews(ctx, uid, atts), "money_url": ""}
-	if rec.MoneyTxID != nil {
+	if rec.MoneyTxID != nil && rec.UserID == uid {
 		out["money_url"] = s.siblingLink(ctx, uid, appMoney, "/transactions/"+itoa(*rec.MoneyTxID))
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -128,40 +128,34 @@ func (s *Server) handleGetRecord(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCreateRecord(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	uid := actorID(ctx)
+	me := actorID(ctx)
 	var in recordInput
 	keys, err := decodeKeys(r, &in)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	rec := store.Record{Date: store.Today(), Kind: "maintenance", Source: firstNonEmpty(linkApp(ctx), "web")}
+	rec := store.Record{Date: store.Today(), Kind: "maintenance", Source: firstNonEmpty(linkApp(ctx), "web"), DoneBy: &me}
 	if in.ExternalID != nil {
 		rec.ExternalID = strings.TrimSpace(*in.ExternalID)
-		if rec.ExternalID != "" {
-			if old, err := s.store.RecordByExternalID(ctx, uid, rec.ExternalID); err == nil {
-				writeJSON(w, http.StatusOK, old) // an identical retry
-				return
-			}
-		}
 	}
 	if in.ThingID != nil && in.HomeID == nil {
-		if t, err := s.store.GetThing(ctx, uid, *in.ThingID); err == nil {
+		if t, err := s.store.GetThing(ctx, me, *in.ThingID); err == nil {
 			rec.HomeID = t.HomeID
 		}
 	}
 	if in.PlantID != nil && in.HomeID == nil && rec.HomeID == 0 {
-		if p, err := s.store.GetPlant(ctx, uid, *in.PlantID); err == nil {
+		if p, err := s.store.GetPlant(ctx, me, *in.PlantID); err == nil {
 			rec.HomeID = p.HomeID
 		}
 	}
 	if in.JobID != nil && in.HomeID == nil && rec.HomeID == 0 {
-		if j, err := s.store.GetJob(ctx, uid, *in.JobID); err == nil {
+		if j, err := s.store.GetJob(ctx, me, *in.JobID); err == nil {
 			rec.HomeID = j.HomeID
 		}
 	}
 	if in.HomeID == nil && rec.HomeID == 0 {
-		if hs, _ := s.store.ListHomes(ctx, uid); len(hs) == 1 {
+		if hs, _ := s.store.ListHomes(store.OwnOnly(ctx), me); len(hs) == 1 {
 			rec.HomeID = hs[0].ID
 		}
 	}
@@ -169,24 +163,92 @@ func (s *Server) handleCreateRecord(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, msg)
 		return
 	}
-	if rec.Currency == "" {
-		if h, err := s.store.GetHome(ctx, uid, rec.HomeID); err == nil {
-			rec.Currency = h.Currency
+	// the home decides whose log it goes in: the person's own, or the
+	// owner's for a home shared with them
+	home, err := s.store.GetHome(ctx, me, rec.HomeID)
+	if err != nil {
+		s.fail(w, err, "home")
+		return
+	}
+	uid := home.UserID
+	if uid != me {
+		if msg := s.inSharedHome(ctx, me, &rec, nil); msg != "" {
+			writeErr(w, http.StatusBadRequest, msg)
+			return
 		}
+	}
+	if rec.ExternalID != "" {
+		if old, err := s.store.RecordByExternalID(ctx, uid, rec.ExternalID); err == nil {
+			if seen, err := s.store.GetRecord(ctx, me, old.ID); err == nil && (uid == me || seen.HomeID == rec.HomeID) {
+				writeJSON(w, http.StatusOK, seen) // an identical retry
+				return
+			}
+			writeErr(w, http.StatusConflict, "already exists")
+			return
+		}
+	}
+	if rec.Currency == "" {
+		rec.Currency = home.Currency
 	}
 	if err := s.store.CreateRecord(ctx, uid, &rec); err != nil {
 		s.fail(w, err, "add to the log")
 		return
 	}
-	nr, _ := s.store.GetRecord(ctx, uid, rec.ID)
+	nr, _ := s.store.GetRecord(ctx, me, rec.ID)
 	out := map[string]any{"record": nr}
-	if nr.Cost > 0 && linkApp(ctx) == "" && s.wantsMoney(ctx, uid, in.Money) {
+	if nr.Cost > 0 && uid == me && linkApp(ctx) == "" && s.wantsMoney(ctx, uid, in.Money) {
 		out["money"] = s.bookRecord(ctx, uid, nr, in.AccountID, in.CategoryID)
 		nr, _ = s.store.GetRecord(ctx, uid, rec.ID)
 		out["record"] = nr
 	}
 	s.publish(ctx, uid, "home.record_added", "record:"+itoa(rec.ID), recordPayload(nr))
 	writeJSON(w, http.StatusCreated, out)
+}
+
+// inSharedHome checks a log entry someone writes in a home shared with them:
+// what it is about stays in that home, and the pro stays as it was (the
+// pros are the owner's; was is the entry before an edit, nil for a new one).
+func (s *Server) inSharedHome(ctx context.Context, me int64, rec *store.Record, was *store.Record) string {
+	if was == nil {
+		rec.ProID = nil
+	} else {
+		rec.ProID = was.ProID
+		if rec.HomeID != was.HomeID {
+			return "an entry stays in its home"
+		}
+	}
+	if rec.ThingID != nil {
+		if t, err := s.store.GetThing(ctx, me, *rec.ThingID); err != nil || t.HomeID != rec.HomeID {
+			return "that appliance is not in this home"
+		}
+	}
+	if rec.PlantID != nil {
+		if p, err := s.store.GetPlant(ctx, me, *rec.PlantID); err != nil || p.HomeID != rec.HomeID {
+			return "that plant is not in this home"
+		}
+	}
+	if rec.JobID != nil {
+		if j, err := s.store.GetJob(ctx, me, *rec.JobID); err != nil || j.HomeID != rec.HomeID {
+			return "that upkeep is not in this home"
+		}
+	}
+	return ""
+}
+
+// mayChangeRecord: the owner changes any entry; someone a home is shared
+// with only what they logged themselves.
+func mayChangeRecord(w http.ResponseWriter, me int64, rec *store.Record) bool {
+	switch {
+	case rec.UserID == me:
+		return true
+	case rec.DoneBy == nil || *rec.DoneBy != me:
+		writeErr(w, http.StatusForbidden, "you can change only what you logged yourself")
+	case rec.MoneyTxID != nil:
+		writeErr(w, http.StatusForbidden, "this cost is booked in the owner's Pocket Money; only they can change it")
+	default:
+		return true
+	}
+	return false
 }
 
 // linkMayChange: a link token may only change what its own app logged.
@@ -197,8 +259,8 @@ func linkMayChange(ctx context.Context, source string) bool {
 
 func (s *Server) handleUpdateRecord(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	uid := actorID(ctx)
-	rec, err := s.store.GetRecord(ctx, uid, idParam(r, "id"))
+	me := actorID(ctx)
+	rec, err := s.store.GetRecord(ctx, me, idParam(r, "id"))
 	if err != nil {
 		s.fail(w, err, "log entry")
 		return
@@ -207,6 +269,11 @@ func (s *Server) handleUpdateRecord(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, "this app may change only what it logged itself")
 		return
 	}
+	if !mayChangeRecord(w, me, rec) {
+		return
+	}
+	uid := rec.UserID
+	was := *rec
 	var in recordInput
 	keys, err := decodeKeys(r, &in)
 	if err != nil {
@@ -215,6 +282,19 @@ func (s *Server) handleUpdateRecord(w http.ResponseWriter, r *http.Request) {
 	}
 	if msg := in.apply(rec, keys); msg != "" {
 		writeErr(w, http.StatusBadRequest, msg)
+		return
+	}
+	if uid != me {
+		if msg := s.inSharedHome(ctx, me, rec, &was); msg != "" {
+			writeErr(w, http.StatusBadRequest, msg)
+			return
+		}
+		if err := s.store.UpdateRecord(ctx, uid, rec); err != nil {
+			s.fail(w, err, "save log entry")
+			return
+		}
+		nr, _ := s.store.GetRecord(ctx, me, rec.ID)
+		writeJSON(w, http.StatusOK, map[string]any{"record": nr})
 		return
 	}
 	if err := s.store.UpdateRecord(ctx, uid, rec); err != nil {
@@ -236,8 +316,8 @@ func (s *Server) handleUpdateRecord(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDeleteRecord(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	uid := actorID(ctx)
-	rec, err := s.store.GetRecord(ctx, uid, idParam(r, "id"))
+	me := actorID(ctx)
+	rec, err := s.store.GetRecord(ctx, me, idParam(r, "id"))
 	if err != nil {
 		s.fail(w, err, "log entry")
 		return
@@ -246,8 +326,12 @@ func (s *Server) handleDeleteRecord(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, "this app may change only what it logged itself")
 		return
 	}
+	if !mayChangeRecord(w, me, rec) {
+		return
+	}
+	uid := rec.UserID
 	var moneyNote string
-	if rec.MoneyTxID != nil {
+	if rec.MoneyTxID != nil && uid == me {
 		if res := s.unbookRecord(ctx, uid, rec); !res.OK {
 			moneyNote = res.Error
 		}

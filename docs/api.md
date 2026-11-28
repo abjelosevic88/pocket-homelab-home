@@ -12,11 +12,22 @@ JSON over HTTP at `/api/v1`. Authenticate with the session cookie, a personal to
 | `GET /search?q&limit` | Homes, things, plants, upkeep, log entries, pros and meters matching `q` |
 | `GET /spending?months=12&home_id` | Spent per month, per kind, per thing (top 10) and per year |
 
+## Sharing
+
+A home is private to its owner until the owner sets `share` (Pocket Core spaces, `docs/spaces.md` in pocket-homelab-core): `""` only me, `"household"` everyone on the box, `"space:<n>"` a space the owner is in. Everything in the home follows its share: appliances, plants, upkeep, the log and the meters. Lists, pages, search, the day, the widget and `/due` include homes shared with you; your export does not (it is the owner's).
+
+People a home is shared with may: see all of it, `POST /jobs/{id}/done`, `POST /plants/{id}/done` and `/plants/done`, `POST /records` (in that home; no pro, nothing booked in Pocket Money), change or delete log entries they wrote themselves, and `POST /meters/{id}/readings`. Everything else — changing or deleting the home, its share, its appliances, plants, upkeep, meters, readings and papers — is the owner's (403 for the home, 404 for the rest). Log entries carry `done_by` and `done_by_name`. Their daily message lists upkeep and plant care in shared homes that is due today or late (once per due date); warranties, meter-reading days and the Core events stay the owner's.
+
+| Route | What |
+|---|---|
+| `GET /pocket/spaces` | The share picker: `{choices: [{value, label, detail}]}`, "Only me" first |
+| `GET /pocket/backlinks?kind=home&id=` | What links to a home in the other Pocket apps (`pocket://home/home/<id>`; also `thing`, `plant`, `job`, `meter`) |
+
 ## Homes, things, pros
 
 | Route | What |
 |---|---|
-| `GET/POST /homes`, `GET/PUT/DELETE /homes/{id}` | `name`, `kind` (house, apartment, cottage, other), `address`, `year_built`, `area_m2`, `currency`, `notes`, `money_tag`, `archived`. DELETE removes everything in it |
+| `GET/POST /homes`, `GET/PUT/DELETE /homes/{id}` | `name`, `kind` (house, apartment, cottage, other), `address`, `year_built`, `area_m2`, `currency`, `notes`, `money_tag`, `archived`, `share` (see Sharing). DELETE removes everything in it. Answers carry `mine` and, for a home someone shared with you, `owner_name`; GET one adds `shared_with` (first names) |
 | `GET /things?home_id&category&room&q&archived=1`, `POST /things` | Appliances and parts: `name`, `category` (heating, cooling, water, electrical, appliance, kitchen, structure, outdoor, safety, other), `room`, `brand`, `model`, `serial`, `installed_on`, `purchased_on`, `price`, `vendor`, `warranty_until`, `manual_url`, `inventory_id`, `notes`, `archived` |
 | `GET/PUT/DELETE /things/{id}` | GET adds its upkeep, log, attachments, warranty state and suggestions |
 | `GET /templates?thing_id` or `?category&name` | Built-in upkeep suggestions |
@@ -59,7 +70,7 @@ Plant care can also be read and changed through `/jobs` (`?plant_id`, `?scope=pl
 |---|---|
 | `GET /records?home_id&thing_id&plant_id&pro_id&kind&scope&from&to&q&limit&offset` | Newest first, `{records, total}`; `scope=house` leaves plant care out, `scope=plants` is plant care only |
 | `POST /records` | `title`, `date`, `kind` (maintenance, repair, improvement, inspection, purchase, plant, other), `cost`, `home_id`/`thing_id`/`plant_id`, `job_id`, `pro_id`, `notes`, `external_id` (a repeat returns the first), `money` (book in Pocket Money; default: the setting) |
-| `GET/PUT/DELETE /records/{id}` | Changes to the date, cost, title and pro follow to the Money transaction; a cost of 0 or DELETE removes it |
+| `GET/PUT/DELETE /records/{id}` | Changes to the date, cost, title and pro follow to the Money transaction; a cost of 0 or DELETE removes it. Each entry has `done_by` / `done_by_name`: who wrote it |
 | `POST /records/{id}/money` | Book it in Pocket Money now |
 
 ## Meters

@@ -35,3 +35,10 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   useOnChange(reload)
   return <Ctx.Provider value={{ homes, things, plants, pros, reload }}>{children}</Ctx.Provider>
 }
+
+/** Whether the item's home is yours to change (false in a home someone
+ *  shared with you: there you see it and log work, the owner changes it). */
+export function useMine() {
+  const { homes } = useData()
+  return (homeId: number | null | undefined) => !homes || homes.find(h => h.id === homeId)?.mine !== false
+}

@@ -23,6 +23,10 @@ export type HomeKind = 'house' | 'apartment' | 'cottage' | 'other'
 export interface Home {
   id: number; name: string; kind: HomeKind; address: string; year_built: number | null; area_m2: number | null; currency: string; notes: string; money_tag: string
   archived: boolean; sort: number; created_at: string; updated_at: string; things: number; open_jobs: number; overdue: number; due_soon: number
+  /** "" only me, "household", "space:<n>" (Pocket Core spaces) */
+  share: string
+  /** false for a home someone shared with you; owner_name is theirs */
+  mine: boolean; owner_name?: string
 }
 
 export interface Thing {
@@ -60,6 +64,8 @@ export interface HomeRecord {
   id: number; home_id: number; thing_id: number | null; plant_id: number | null; job_id: number | null; pro_id: number | null; date: string; kind: string; title: string; notes: string
   cost: number; currency: string; money_tx_id: number | null; money_user_id: number | null; source: string; external_id: string; created_at: string; updated_at: string
   home_name: string; thing_name: string; plant_name: string; pro_name: string; job_title: string
+  /** who logged it (you, the owner, or someone the home is shared with) */
+  done_by: number | null; done_by_name: string
 }
 
 export interface Reading { id: number; meter_id: number; read_on: string; value: number; reset: boolean; note: string; source: string; created_at: string; usage: number | null; days: number }

@@ -2,7 +2,8 @@
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, V1 } from '../lib/api'
-import { announceChange, useData, useOnChange } from '../lib/data'
+import { announceChange, useData, useOnChange, useMine } from '../lib/data'
+import { FromLine } from '../components/Shared'
 import { fmtDate } from '../lib/format'
 import { METER_ICON, fmtNum, money, useHomeFilter } from '../lib/home'
 import type { Meter, Reading, UsageMonth, UsageSummary } from '../lib/types'
@@ -56,6 +57,7 @@ export function MeterPage() {
   const navigate = useNavigate()
   const { toast } = useToast()
   const { data, reload, error } = useAsync(() => api.get<MeterData>(`${V1}/meters/${id}`), [id])
+  const isMine = useMine()
   useOnChange(reload)
   const [modal, setModal] = useState<'' | 'edit' | 'read' | 'delete'>('')
   const [editR, setEditR] = useState<Reading | null>(null)
@@ -64,6 +66,7 @@ export function MeterPage() {
   if (error) return <div className="callout danger"><Icon name="alert" size={15} />{error}</div>
   if (!data) return <Loading />
   const m = data.meter
+  const mine = isMine(m.home_id)
   const s = data.summary
   const hasCost = data.usage.some(u => u.cost != null)
   const change = s.per_day && s.per_day_before ? (s.per_day / s.per_day_before - 1) * 100 : null
@@ -76,9 +79,10 @@ export function MeterPage() {
       <div className="row wrap toolbar">
         {!m.archived && <button type="button" className="btn primary" onClick={() => setModal('read')}><Icon name="plus" size={15} />New reading</button>}
         <span className="grow" />
-        <button type="button" className="btn ghost" onClick={() => setModal('edit')}><Icon name="edit" size={15} />Edit</button>
-        <button type="button" className="btn ghost danger-text" onClick={() => setModal('delete')}><Icon name="trash" size={15} />Delete</button>
+        {mine && <button type="button" className="btn ghost" onClick={() => setModal('edit')}><Icon name="edit" size={15} />Edit</button>}
+        {mine && <button type="button" className="btn ghost danger-text" onClick={() => setModal('delete')}><Icon name="trash" size={15} />Delete</button>}
       </div>
+      <FromLine homeId={m.home_id} />
       <div className="stats-row">
         <div className="stat"><span className="stat-l">Last reading</span><span className="stat-v tnum">{m.last ? `${fmtNum(m.last.value)} ${m.unit}` : '—'}</span><span className="stat-s small">{m.last ? fmtDate(m.last.read_on) : ''}</span></div>
         <div className="stat"><span className="stat-l">Per day</span><span className="stat-v tnum">{s.per_day != null ? `${fmtNum(s.per_day, 2)} ${m.unit}` : '—'}</span><span className="stat-s small">over the last year</span></div>
@@ -102,7 +106,7 @@ export function MeterPage() {
                 <td className="right tnum">{fmtNum(r.value)} {m.unit}</td>
                 <td className="right tnum muted">{r.reset ? 'new meter' : r.usage != null ? `+${fmtNum(r.usage)} in ${r.days} d` : ''}</td>
                 <td className="muted hide-xs">{r.note}</td>
-                <td className="right"><button type="button" className="btn ghost sm" onClick={() => setEditR(r)}>Edit</button></td>
+                <td className="right">{mine && <button type="button" className="btn ghost sm" onClick={() => setEditR(r)}>Edit</button>}</td>
               </tr>))}</tbody>
           </table>
         )}

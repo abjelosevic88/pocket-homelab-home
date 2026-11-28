@@ -4,7 +4,8 @@ import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, V1 } from '../lib/api'
 import { useApp } from '../lib/app-context'
-import { announceChange, useData, useOnChange } from '../lib/data'
+import { announceChange, useData, useOnChange, useMine } from '../lib/data'
+import { FromLine } from '../components/Shared'
 import { fmtDate } from '../lib/format'
 import { CATEGORIES, CATEGORY_ICON, CATEGORY_NAME, money, useHomeFilter } from '../lib/home'
 import type { Attachment, HomeRecord, Job, Suggestion, Thing } from '../lib/types'
@@ -65,12 +66,14 @@ export function ThingPage() {
   const { settings } = useApp()
   const { toast } = useToast()
   const { data, reload, error } = useAsync(() => api.get<ThingData>(`${V1}/things/${id}`), [id])
+  const isMine = useMine()
   useOnChange(reload)
   const [modal, setModal] = useState<'' | 'edit' | 'job' | 'record' | 'suggest' | 'attach' | 'delete'>('')
   useCrumb(data?.thing.name)
   if (error) return <div className="callout danger"><Icon name="alert" size={15} />{error}</div>
   if (!data) return <Loading />
   const t = data.thing
+  const mine = isMine(t.home_id)
   const open = data.jobs.filter(j => j.status !== 'done')
   const detach = async (a: Attachment) => { try { await api.del(`${V1}/attachments/${a.id}`); reload() } catch (e) { toast(errMsg(e), 'err') } }
   const rows: [string, React.ReactNode][] = [
@@ -94,20 +97,21 @@ export function ThingPage() {
       </div>
       <div className="row wrap toolbar">
         <button type="button" className="btn primary" onClick={() => setModal('record')}><Icon name="note" size={15} />Log work</button>
-        <button type="button" className="btn" onClick={() => setModal('suggest')}><Icon name="sparkles" size={15} />Suggested upkeep</button>
-        <button type="button" className="btn" onClick={() => setModal('job')}><Icon name="plus" size={15} />Add upkeep</button>
+        {mine && <button type="button" className="btn" onClick={() => setModal('suggest')}><Icon name="sparkles" size={15} />Suggested upkeep</button>}
+        {mine && <button type="button" className="btn" onClick={() => setModal('job')}><Icon name="plus" size={15} />Add upkeep</button>}
         <span className="grow" />
-        <button type="button" className="btn ghost" onClick={() => setModal('edit')}><Icon name="edit" size={15} />Edit</button>
-        <button type="button" className="btn ghost danger-text" onClick={() => setModal('delete')}><Icon name="trash" size={15} />Delete</button>
+        {mine && <button type="button" className="btn ghost" onClick={() => setModal('edit')}><Icon name="edit" size={15} />Edit</button>}
+        {mine && <button type="button" className="btn ghost danger-text" onClick={() => setModal('delete')}><Icon name="trash" size={15} />Delete</button>}
       </div>
+      <FromLine homeId={t.home_id} />
       {data.warranty === 'ending' && <div className="callout warn"><Icon name="shield" size={15} /><div>The warranty ends on {fmtDate(t.warranty_until)}. Anything to claim, claim it before then.</div></div>}
       <div className="home-grid">
         <div className="stack">
-          <Card title="Upkeep" flush actions={open.length > 0 && <button type="button" className="btn ghost sm" onClick={() => setModal('job')}><Icon name="plus" size={14} />Add</button>}>
+          <Card title="Upkeep" flush actions={mine && open.length > 0 && <button type="button" className="btn ghost sm" onClick={() => setModal('job')}><Icon name="plus" size={14} />Add</button>}>
             {open.length === 0 ? (
               <div className="pad stack">
                 <p className="muted">No upkeep planned for it yet.</p>
-                {data.suggestions.length > 0 && <div className="row wrap"><button type="button" className="btn sm" onClick={() => setModal('suggest')}><Icon name="sparkles" size={14} />See {data.suggestions.length} suggestions</button><span className="muted small">e.g. {data.suggestions[0].title.toLowerCase()}</span></div>}
+                {mine && data.suggestions.length > 0 && <div className="row wrap"><button type="button" className="btn sm" onClick={() => setModal('suggest')}><Icon name="sparkles" size={14} />See {data.suggestions.length} suggestions</button><span className="muted small">e.g. {data.suggestions[0].title.toLowerCase()}</span></div>}
               </div>
             ) : <div className="list">{open.map(j => <JobRow key={j.id} job={j} showThing={false} onChanged={reload} />)}</div>}
           </Card>
@@ -120,14 +124,14 @@ export function ThingPage() {
             <dl className="set-dl">{rows.filter(([, v]) => v).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
             {t.notes && <p className="notes">{t.notes}</p>}
           </Card>
-          <Card title="Papers and links" sub="Manual, warranty card, receipt" flush actions={<button type="button" className="btn ghost sm" onClick={() => setModal('attach')}><Icon name="plus" size={14} />Add</button>}>
+          <Card title="Papers and links" sub="Manual, warranty card, receipt" flush actions={mine ? <button type="button" className="btn ghost sm" onClick={() => setModal('attach')}><Icon name="plus" size={14} />Add</button> : undefined}>
             {data.attachments.length === 0 ? <p className="muted pad">{settings?.documents_mode !== 'off' ? 'Keep a manual or an invoice from Pocket Documents, or a web link.' : 'Keep a web link to the manual or the receipt.'}</p>
               : <div className="list">{data.attachments.map(a => (
                 <div key={a.id} className="list-row">
                   <span className="list-ico"><Icon name={a.kind === 'document' ? 'file' : 'link'} size={16} /></span>
                   <span className="grow row-main">{a.open_url ? <a href={a.open_url} target="_blank" rel="noreferrer" className="row-title">{a.title}</a> : <span className="row-title">{a.title}</span>}
                     <span className="muted small">{a.kind === 'document' ? 'Pocket Documents' : (a.url.replace(/^https?:\/\//, '').split('/')[0])}</span></span>
-                  <button type="button" className="btn ghost sm icon-only" onClick={() => detach(a)} aria-label={`Remove ${a.title}`} title="Remove"><Icon name="x" size={14} /></button>
+                  {mine && <button type="button" className="btn ghost sm icon-only" onClick={() => detach(a)} aria-label={`Remove ${a.title}`} title="Remove"><Icon name="x" size={14} /></button>}
                 </div>))}</div>}
           </Card>
         </div>

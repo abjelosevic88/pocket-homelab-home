@@ -139,8 +139,8 @@ type JobFilter struct {
 
 // ListJobs lists a person's upkeep, soonest first.
 func (s *Store) ListJobs(ctx context.Context, uid int64, f JobFilter) ([]Job, error) {
-	q := `SELECT ` + jobCols + jobFrom + ` WHERE j.user_id = ?`
-	args := []any{uid}
+	cond, args := vis(ctx, "j.user_id", "j.home_id", uid)
+	q := `SELECT ` + jobCols + jobFrom + ` WHERE ` + cond
 	if f.HomeID > 0 {
 		q += ` AND j.home_id = ?`
 		args = append(args, f.HomeID)
@@ -190,12 +190,13 @@ func (s *Store) ListJobs(ctx context.Context, uid int64, f JobFilter) ([]Job, er
 
 // ActiveJobs lists every open job of every person (the daily check).
 func (s *Store) ActiveJobs(ctx context.Context, uid int64) ([]Job, error) {
-	return s.ListJobs(ctx, uid, JobFilter{})
+	return s.ListJobs(OwnOnly(ctx), uid, JobFilter{})
 }
 
 // GetJob reads one job.
 func (s *Store) GetJob(ctx context.Context, uid, id int64) (*Job, error) {
-	j, err := scanJob(s.DB.QueryRowContext(ctx, `SELECT `+jobCols+jobFrom+` WHERE j.id = ? AND j.user_id = ?`, id, uid))
+	cond, args := vis(ctx, "j.user_id", "j.home_id", uid)
+	j, err := scanJob(s.DB.QueryRowContext(ctx, `SELECT `+jobCols+jobFrom+` WHERE j.id = ? AND `+cond, append([]any{id}, args...)...))
 	return j, notFound(err)
 }
 
@@ -323,19 +324,21 @@ func (s *Store) CompleteJob(ctx context.Context, uid int64, j *Job, date string,
 // ---------- the log ----------
 
 const recordCols = `r.id, r.user_id, r.home_id, r.thing_id, r.plant_id, r.job_id, r.pro_id, r.date, r.kind, r.title, r.notes, r.cost, r.currency, r.money_tx_id, r.money_user_id,
-	r.source, r.external_id, r.created_at, r.updated_at, h.name, COALESCE(t.name, ''), COALESCE(pl.name, ''), COALESCE(p.name, ''), COALESCE(j.title, '')`
+	r.source, r.external_id, r.created_at, r.updated_at, r.done_by, COALESCE(NULLIF(du.name, ''), du.email, ''),
+	h.name, COALESCE(t.name, ''), COALESCE(pl.name, ''), COALESCE(p.name, ''), COALESCE(j.title, '')`
 
-const recordFrom = ` FROM records r JOIN homes h ON h.id = r.home_id LEFT JOIN things t ON t.id = r.thing_id LEFT JOIN plants pl ON pl.id = r.plant_id LEFT JOIN pros p ON p.id = r.pro_id LEFT JOIN jobs j ON j.id = r.job_id`
+const recordFrom = ` FROM records r JOIN homes h ON h.id = r.home_id LEFT JOIN things t ON t.id = r.thing_id LEFT JOIN plants pl ON pl.id = r.plant_id LEFT JOIN pros p ON p.id = r.pro_id LEFT JOIN jobs j ON j.id = r.job_id
+	LEFT JOIN users du ON du.id = r.done_by`
 
 func scanRecord(row interface{ Scan(...any) error }) (*Record, error) {
 	var r Record
-	var thing, plant, job, pro, tx, txu sql.NullInt64
+	var thing, plant, job, pro, tx, txu, by sql.NullInt64
 	if err := row.Scan(&r.ID, &r.UserID, &r.HomeID, &thing, &plant, &job, &pro, &r.Date, &r.Kind, &r.Title, &r.Notes, &r.Cost, &r.Currency, &tx, &txu,
-		&r.Source, &r.ExternalID, &r.CreatedAt, &r.UpdatedAt, &r.HomeName, &r.ThingName, &r.PlantName, &r.ProName, &r.JobTitle); err != nil {
+		&r.Source, &r.ExternalID, &r.CreatedAt, &r.UpdatedAt, &by, &r.DoneByName, &r.HomeName, &r.ThingName, &r.PlantName, &r.ProName, &r.JobTitle); err != nil {
 		return nil, err
 	}
 	r.PlantID = scanID(plant)
-	r.ThingID, r.JobID, r.ProID, r.MoneyTxID, r.MoneyUserID = scanID(thing), scanID(job), scanID(pro), scanID(tx), scanID(txu)
+	r.ThingID, r.JobID, r.ProID, r.MoneyTxID, r.MoneyUserID, r.DoneBy = scanID(thing), scanID(job), scanID(pro), scanID(tx), scanID(txu), scanID(by)
 	return &r, nil
 }
 
@@ -357,8 +360,8 @@ type RecordFilter struct {
 
 // ListRecords lists the log, newest first, with the total count.
 func (s *Store) ListRecords(ctx context.Context, uid int64, f RecordFilter) ([]Record, int, error) {
-	where := ` WHERE r.user_id = ?`
-	args := []any{uid}
+	cond, args := vis(ctx, "r.user_id", "r.home_id", uid)
+	where := ` WHERE ` + cond
 	add := func(cond string, v any) { where += cond; args = append(args, v) }
 	if f.HomeID > 0 {
 		add(` AND r.home_id = ?`, f.HomeID)
@@ -422,7 +425,8 @@ func (s *Store) ListRecords(ctx context.Context, uid int64, f RecordFilter) ([]R
 
 // GetRecord reads one log entry.
 func (s *Store) GetRecord(ctx context.Context, uid, id int64) (*Record, error) {
-	r, err := scanRecord(s.DB.QueryRowContext(ctx, `SELECT `+recordCols+recordFrom+` WHERE r.id = ? AND r.user_id = ?`, id, uid))
+	cond, args := vis(ctx, "r.user_id", "r.home_id", uid)
+	r, err := scanRecord(s.DB.QueryRowContext(ctx, `SELECT `+recordCols+recordFrom+` WHERE r.id = ? AND `+cond, append([]any{id}, args...)...))
 	return r, notFound(err)
 }
 
@@ -457,9 +461,9 @@ func (s *Store) insertRecord(ctx context.Context, x execer, uid int64, r *Record
 	if r.Source == "" {
 		r.Source = "web"
 	}
-	res, err := x.ExecContext(ctx, `INSERT INTO records (user_id, home_id, thing_id, plant_id, job_id, pro_id, date, kind, title, notes, cost, currency, source, external_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, uid, r.HomeID, nullID(r.ThingID), nullID(r.PlantID), nullID(r.JobID), nullID(r.ProID), r.Date, r.Kind, r.Title, r.Notes,
-		r.Cost, r.Currency, r.Source, r.ExternalID)
+	res, err := x.ExecContext(ctx, `INSERT INTO records (user_id, home_id, thing_id, plant_id, job_id, pro_id, date, kind, title, notes, cost, currency, source, external_id, done_by)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, uid, r.HomeID, nullID(r.ThingID), nullID(r.PlantID), nullID(r.JobID), nullID(r.ProID), r.Date, r.Kind, r.Title, r.Notes,
+		r.Cost, r.Currency, r.Source, r.ExternalID, nullID(r.DoneBy))
 	if err != nil {
 		return conflict(err)
 	}
@@ -520,8 +524,15 @@ func (s *Store) Spending(ctx context.Context, uid, homeID int64, by, from, to st
 		key = "substr(r.date, 1, 7)"
 	}
 	q := `SELECT ` + key + `, r.currency, COALESCE(SUM(r.cost), 0), COUNT(1) FROM records r LEFT JOIN things t ON t.id = r.thing_id
-		WHERE r.user_id = ? AND r.date >= ? AND r.date <= ?`
-	args := []any{uid, from, to}
+		WHERE `
+	// across all homes it is what the person spent on their own; one home
+	// shared with them shows that home's figures
+	cond, args := `r.user_id = ?`, []any{uid}
+	if homeID > 0 {
+		cond, args = vis(ctx, "r.user_id", "r.home_id", uid)
+	}
+	q += cond + ` AND r.date >= ? AND r.date <= ?`
+	args = append(args, from, to)
 	if homeID > 0 {
 		q += ` AND r.home_id = ?`
 		args = append(args, homeID)

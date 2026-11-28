@@ -88,6 +88,12 @@ func (s *Server) dailyCheck(ctx context.Context, uid int64, st store.Settings, n
 			}
 		}
 		lines = append(lines, plantLines.lines()...)
+		// homes other people shared with this person
+		shared, late := s.sharedDueLines(ctx, uid, st)
+		lines = append(lines, shared...)
+		if late {
+			worst = "warning"
+		}
 	}
 	things, _ := s.store.ListThings(ctx, uid, store.ThingFilter{})
 	for _, t := range things {

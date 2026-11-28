@@ -1,9 +1,10 @@
 // Every add/edit dialog: a log entry, upkeep, "done", a thing, a meter and
 // its readings, a pro, a home, and papers kept with them.
 import React, { useEffect, useState } from 'react'
+import { ShareSelect } from '../pocket-ui/ShareSelect'
 import { api, V1 } from '../lib/api'
 import { useApp } from '../lib/app-context'
-import { announceChange, useData } from '../lib/data'
+import { announceChange, useData, useMine } from '../lib/data'
 import { todayISO } from '../lib/format'
 import { CATEGORIES, HOME_KINDS, METER_KINDS, RECORD_KINDS, UNITS, money, moneyInput, parseMoney, repeatText } from '../lib/home'
 import type { Attachment, ContactItem, DocumentItem, Home, HomeRecord, InventoryItem, Job, Meter, MoneyResult, Picked, Pro, Reading, Suggestion, Thing } from '../lib/types'
@@ -18,12 +19,16 @@ export function Actions({ onClose, busy, label, danger }: { onClose: () => void;
   return <div className="form-actions">{danger}<span className="grow" /><button type="button" className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={busy}>{busy ? 'Saving…' : label}</button></div>
 }
 
-export function HomeSelect({ value, onChange }: { value: number; onChange: (id: number) => void }) {
-  const { homes } = useData()
+/** The home picker: your own homes, and with shared also the homes others
+ *  shared with you (where you may log work). */
+export function HomeSelect({ value, onChange, shared }: { value: number; onChange: (id: number) => void; shared?: boolean }) {
+  const { homes: all } = useData()
+  const homes = all?.filter(h => shared || h.mine !== false || h.id === value)
   const first = homes?.find(h => !h.archived)?.id
   useEffect(() => { if (!value && first) onChange(first) }, [value, first]) // eslint-disable-line react-hooks/exhaustive-deps
   if (!homes || homes.length <= 1) return null
-  return <Field group label="Home"><Select ariaLabel="Home" value={opt(value)} onChange={v => onChange(Number(v))} options={homes.filter(h => !h.archived || h.id === value).map(h => ({ value: String(h.id), label: h.name }))} /></Field>
+  return <Field group label="Home"><Select ariaLabel="Home" value={opt(value)} onChange={v => onChange(Number(v))}
+    options={homes.filter(h => !h.archived || h.id === value).map(h => ({ value: String(h.id), label: h.mine === false && h.owner_name ? `${h.name} (${h.owner_name})` : h.name }))} /></Field>
 }
 
 function ThingSelect({ home, value, onChange, label = 'Appliance or part (optional)' }: { home: number; value: number | null; onChange: (t: Thing | null) => void; label?: string }) {
@@ -76,6 +81,7 @@ export function RecordModal({ record, preset, onClose, onSaved }: { record?: Hom
   const [f, setF] = useState({ home_id: firstHome, thing_id: start.thing_id ?? null, pro_id: start.pro_id ?? null, date: start.date || todayISO(), kind: start.kind || 'maintenance',
     title: start.title || '', notes: start.notes || '', cost: moneyInput(start.cost) })
   const [book, setBook] = useState(settings?.money_book ?? true)
+  const mine = useMine()(f.home_id) // in a shared home: no pro picker, no Pocket Money
   const [busy, setBusy] = useState(false)
   const currency = homes?.find(h => h.id === f.home_id)?.currency || settings?.currency || 'EUR'
   const save = async (e: React.FormEvent) => {
@@ -98,11 +104,11 @@ export function RecordModal({ record, preset, onClose, onSaved }: { record?: Hom
           <Field label="Date"><input type="date" value={f.date} onChange={e => setF({ ...f, date: e.target.value })} required /></Field>
           <Field label={`Cost (${currency})`}><input inputMode="decimal" value={f.cost} onChange={e => setF({ ...f, cost: e.target.value })} placeholder="0.00" /></Field>
         </div>
-        <HomeSelect value={f.home_id} onChange={id => setF({ ...f, home_id: id, thing_id: null })} />
+        <HomeSelect shared value={f.home_id} onChange={id => setF({ ...f, home_id: id, thing_id: null })} />
         <ThingSelect home={f.home_id} value={f.thing_id} onChange={t => setF({ ...f, thing_id: t?.id ?? null })} />
-        <ProSelect value={f.pro_id} onChange={id => setF({ ...f, pro_id: id })} />
+        {mine && <ProSelect value={f.pro_id} onChange={id => setF({ ...f, pro_id: id })} />}
         <Field label="Notes"><textarea rows={3} value={f.notes} onChange={e => setF({ ...f, notes: e.target.value })} placeholder="Part numbers, what to watch next time…" /></Field>
-        {(parseMoney(f.cost) || 0) > 0 && <MoneyTick checked={book} onChange={setBook} booked={!!record?.money_tx_id} />}
+        {mine && (parseMoney(f.cost) || 0) > 0 && <MoneyTick checked={book} onChange={setBook} booked={!!record?.money_tx_id} />}
         <Actions onClose={onClose} busy={busy} label={record ? 'Save' : 'Add to the log'} />
       </form>
     </Modal>
@@ -158,6 +164,7 @@ export function JobModal({ job, preset, onClose, onSaved }: { job?: Job; preset?
 /** "I did it": the date, what it cost, who did it, a note. */
 export function DoneModal({ job, onClose, onDone }: { job: Job; onClose: () => void; onDone?: () => void }) {
   const { settings } = useApp()
+  const mine = useMine()(job.home_id) // in a shared home: no pro picker, no Pocket Money
   const { toast } = useToast()
   const [f, setF] = useState({ date: todayISO(), cost: moneyInput(job.est_cost), pro_id: job.pro_id, notes: '', log: true })
   const [book, setBook] = useState(settings?.money_book ?? true)
@@ -180,10 +187,10 @@ export function DoneModal({ job, onClose, onDone }: { job: Job; onClose: () => v
           <Field label="When"><input type="date" value={f.date} max={todayISO()} onChange={e => setF({ ...f, date: e.target.value })} required /></Field>
           <Field label={`Cost (${job.currency})`}><input inputMode="decimal" value={f.cost} onChange={e => setF({ ...f, cost: e.target.value })} placeholder="0.00" autoFocus /></Field>
         </div>
-        <ProSelect value={f.pro_id} onChange={id => setF({ ...f, pro_id: id })} />
+        {mine && <ProSelect value={f.pro_id} onChange={id => setF({ ...f, pro_id: id })} />}
         <Field label="Notes"><textarea rows={2} value={f.notes} onChange={e => setF({ ...f, notes: e.target.value })} placeholder="Anything worth remembering next time" /></Field>
         <label className="check-row"><input type="checkbox" checked={f.log} onChange={e => setF({ ...f, log: e.target.checked })} />Write it in the log</label>
-        {f.log && (parseMoney(f.cost) || 0) > 0 && <MoneyTick checked={book} onChange={setBook} />}
+        {mine && f.log && (parseMoney(f.cost) || 0) > 0 && <MoneyTick checked={book} onChange={setBook} />}
         <Actions onClose={onClose} busy={busy} label="Mark done" />
       </form>
     </Modal>
@@ -515,7 +522,8 @@ export function HomeModal({ home, onClose, onSaved }: { home?: Home; onClose: ()
   const { settings } = useApp()
   const { toast } = useToast()
   const [f, setF] = useState({ name: home?.name || '', kind: home?.kind || 'house', address: home?.address || '', year_built: home?.year_built ? String(home.year_built) : '',
-    area_m2: home?.area_m2 ? String(home.area_m2) : '', currency: home?.currency || settings?.currency || 'EUR', notes: home?.notes || '', money_tag: home?.money_tag || '', archived: !!home?.archived })
+    area_m2: home?.area_m2 ? String(home.area_m2) : '', currency: home?.currency || settings?.currency || 'EUR', notes: home?.notes || '', money_tag: home?.money_tag || '', archived: !!home?.archived,
+    share: home?.share || '' })
   const [busy, setBusy] = useState(false)
   const save = async (e: React.FormEvent) => {
     e.preventDefault(); setBusy(true)
@@ -538,6 +546,7 @@ export function HomeModal({ home, onClose, onSaved }: { home?: Home; onClose: ()
         </div>
         <Field label="Notes" help="Where the water and gas shut-offs are, the alarm code holder, the landlord…"><textarea rows={3} value={f.notes} onChange={e => setF({ ...f, notes: e.target.value })} /></Field>
         {settings && settings.money_mode !== 'off' && <Field label="Tag on Pocket Money bookings (optional)"><input value={f.money_tag} onChange={e => setF({ ...f, money_tag: e.target.value })} placeholder="house" maxLength={40} /></Field>}
+        <ShareSelect value={f.share} onChange={share => setF({ ...f, share })} />
         {home && <label className="check-row"><input type="checkbox" checked={f.archived} onChange={e => setF({ ...f, archived: e.target.checked })} />Archived (sold or moved out)</label>}
         <Actions onClose={onClose} busy={busy} label={home ? 'Save' : 'Add home'} />
       </form>

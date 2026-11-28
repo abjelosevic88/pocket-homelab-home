@@ -463,6 +463,7 @@ func (s *Server) handleImportJSON(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		old := h.ID
+		h.Share = "" // spaces belong to the box the file came from
 		if err := s.store.CreateHome(ctx, uid, &h); err == nil {
 			remember("home", old, h.ID)
 			counts["homes"]++
@@ -544,6 +545,7 @@ func (s *Server) handleImportJSON(w http.ResponseWriter, r *http.Request) {
 		if id, ok := idOf("record", rc.ID); ok && exists("records", id) {
 			continue
 		}
+		rc.DoneBy = nil // people on the other box are not people here
 		hid := mapID("home", "homes", &rc.HomeID)
 		if hid == nil {
 			counts["skipped"]++

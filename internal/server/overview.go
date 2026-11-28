@@ -120,7 +120,7 @@ func (s *Server) dayOf(ctx context.Context, uid int64, date string) (*homeDay, e
 	readings := []map[string]any{}
 	meters, _ := s.store.ListMeters(ctx, uid, 0)
 	for _, m := range meters {
-		rs, _ := s.store.ListReadings(ctx, uid, m.ID, 0)
+		rs, _ := s.store.ListReadings(ctx, m.UserID, m.ID, 0)
 		for _, rd := range rs {
 			if rd.ReadOn == date {
 				readings = append(readings, map[string]any{"meter_id": m.ID, "meter": m.Name, "kind": m.Kind, "unit": m.Unit, "value": rd.Value, "usage": rd.Usage, "days": rd.Days})

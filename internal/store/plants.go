@@ -32,8 +32,8 @@ type PlantFilter struct {
 
 // ListPlants lists a person's plants, each with its open care.
 func (s *Store) ListPlants(ctx context.Context, uid int64, f PlantFilter) ([]Plant, error) {
-	q := `SELECT ` + plantCols + plantFrom + ` WHERE p.user_id = ?`
-	args := []any{uid}
+	cond, args := vis(ctx, "p.user_id", "p.home_id", uid)
+	q := `SELECT ` + plantCols + plantFrom + ` WHERE ` + cond
 	if f.HomeID > 0 {
 		q += ` AND p.home_id = ?`
 		args = append(args, f.HomeID)
@@ -85,9 +85,13 @@ func (s *Store) ListPlants(ctx context.Context, uid int64, f PlantFilter) ([]Pla
 			out[i].Care = append(out[i].Care, j)
 		}
 	}
-	last := s.lastWatered(ctx, uid, 0)
+	last := map[int64]map[int64]string{}
 	for i := range out {
-		out[i].LastWatered = last[out[i].ID]
+		o := out[i].UserID
+		if last[o] == nil {
+			last[o] = s.lastWatered(ctx, o, 0)
+		}
+		out[i].LastWatered = last[o][out[i].ID]
 		out[i].figures()
 	}
 	return out, nil
@@ -175,7 +179,8 @@ func CareRank(c string) int {
 
 // GetPlant reads one of the person's plants with its care (paused too).
 func (s *Store) GetPlant(ctx context.Context, uid, id int64) (*Plant, error) {
-	p, err := scanPlant(s.DB.QueryRowContext(ctx, `SELECT `+plantCols+plantFrom+` WHERE p.id = ? AND p.user_id = ?`, id, uid))
+	cond, args := vis(ctx, "p.user_id", "p.home_id", uid)
+	p, err := scanPlant(s.DB.QueryRowContext(ctx, `SELECT `+plantCols+plantFrom+` WHERE p.id = ? AND `+cond, append([]any{id}, args...)...))
 	if err != nil {
 		return nil, notFound(err)
 	}
@@ -184,7 +189,7 @@ func (s *Store) GetPlant(ctx context.Context, uid, id int64) (*Plant, error) {
 		return nil, err
 	}
 	p.Care = care
-	p.LastWatered = s.lastWatered(ctx, uid, id)[id]
+	p.LastWatered = s.lastWatered(ctx, p.UserID, id)[id]
 	p.figures()
 	return p, nil
 }
@@ -238,7 +243,7 @@ func (s *Store) UpdatePlant(ctx context.Context, uid int64, p *Plant) error {
 // entries about it (a new pot that cost money) stay, without the plant.
 // It returns the care that was removed (for the calendar).
 func (s *Store) DeletePlant(ctx context.Context, uid, id int64) ([]Job, error) {
-	jobs, err := s.ListJobs(ctx, uid, JobFilter{PlantID: id, All: true})
+	jobs, err := s.ListJobs(OwnOnly(ctx), uid, JobFilter{PlantID: id, All: true})
 	if err != nil {
 		return nil, err
 	}
