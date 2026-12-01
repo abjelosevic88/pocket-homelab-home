@@ -15,6 +15,7 @@
     "sdk/push.go": "5de21fdc88796d2c261973b9a088649fb6145e2f15267962692dc495102a006c",
     "sdk/refs.go": "fe34a1bda4904b3461d7a93a07791889cef1ae85b0203f23fb29f77feeb7c856",
     "sdk/sdk.go": "83d19197f73de0146ed29f245d64b2bf4b0aac75cc797cf6e160287f894bc241",
+    "sdk/records.go": "822b0afdd85a7202b20ce56cfdf32e9fc9618acebecedc18b037aad8b7127513",
     "sdk/spaces.go": "f6180af93b61d56b5831f0421b17d7a7f32eac80d3ed9f484086e9fd5034b719",
     "sdk/appkit/auth.go": "cde83be14919c540f01c3a784fdaa1428101a9d36824ef977f2d9060b3b3c48a",
     "sdk/appkit/http.go": "e0a4feada8552520f85e1b89cef332dcbed0ac9636eb40513223be391aa67601",

@@ -108,3 +108,5 @@ It uses Pocket Money (`accounts:read`, `transactions:write`), Pocket Calendar (`
 `GET/PUT /settings`, `GET /settings/system`, `POST /integrations/test {which}`, `POST /notify/test`, `POST /notify/check` (run the daily check now), `GET/POST/DELETE /tokens`, `GET /backup` (admin), `GET /export.json`, `GET /export.csv`, `POST /import`. Health: `GET /healthz`, `/readyz`, `/metrics`.
 
 Pocket Move can copy your homes out and bring them in: `GET /pocket/portable` describes `GET /export.json`, `GET /export.csv` and `POST /import` (adds; the same file twice adds nothing) under the link scopes `move:export` and `move:import`.
+
+Pocket Insights reads `GET /pocket/records` under its own link scope `pocket:records`: every home, thing, pro, upkeep job and log entry you see, cut down to listed fields only (names, kinds, rooms and categories, brand and model, dates, status, how often, costs in cents with their currency, links to other apps). Never addresses, notes, serial numbers, manual links, attachments or photos, nor a pro's phone, e-mail or website. The allowlist is in `meta.fields`; that scope opens nothing else, and `move:export` does not open this route.

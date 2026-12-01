@@ -223,7 +223,7 @@ func (s *Server) registerWithCore(ctx context.Context) error {
 		Icon:        "/favicon.svg", Version: Version,
 		URL: s.cfg.CoreAppURL, PublicURL: s.cfg.BaseURL, HealthPath: "/healthz", EnvPrefix: "HOME",
 		Publishes:    eventTopics,
-		Offers:       linkOffers,
+		Offers:       append(append([]core.Offer{}, linkOffers...), records.Offer()),
 		Portable:     portable,
 		Uses:         append(linkUses(), core.InferenceUse()),
 		Category:     "Home",
